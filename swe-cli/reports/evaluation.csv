@@ -1,0 +1,6 @@
+task_id,run_id,batch_id,provider,model,response_model,mode,source,status,resolved,calls,retries,repairs,duration,input_tokens,output_tokens,cached_tokens,estimated_cost_usd,estimated_cost_cny,simulated
+api-integration/average,cbd481e8d3a24a84b6f456b9bf656627,unknown,deepseek,deepseek-flash,deepseek-flash,agent,api-integration-smoke,sandbox_error,unknown,2,0,0,3.58642608300579,1981,338,1024,unknown,0.00465896,False
+demo/average,d10ac3155eab441a982e83a9cdf02f98,unknown,mock,scripted-offline-not-a-real-llm,unknown,agent,offline-demo,sandbox_error,unknown,1,0,0,0.009139333000348415,unknown,unknown,unknown,unknown,unknown,True
+generate/average/cabc6897,d790524979f64cd9ac07280e61f85ef6,unknown,deepseek,USER_TO_CONFIRM,unknown,agent,user,api_error,unknown,1,0,0,0.007181749999290332,unknown,unknown,unknown,unknown,unknown,False
+interactive/generate/63580862788d,95a48575bb6b4e3389326a71e65b58a1,unknown,deepseek,USER_TO_CONFIRM,unknown,agent,interactive,api_error,unknown,1,0,0,0.018198166995716747,unknown,unknown,unknown,unknown,unknown,False
+interactive/fix/81802a1a4844,ff49a83d040e4dcfa9fbdd627d889162,unknown,deepseek,USER_TO_CONFIRM,unknown,agent,interactive,api_error,unknown,1,0,0,0.0044365409994497895,unknown,unknown,unknown,unknown,unknown,False

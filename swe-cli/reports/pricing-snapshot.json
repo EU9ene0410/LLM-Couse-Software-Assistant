@@ -1,0 +1,20 @@
+{
+  "recorded_at": "2026-11-11T20:24:34.123215+08:00",
+  "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+  "requested_model": "deepseek-flash",
+  "official_documented_version": "DeepSeek-V4.1-Flash-1017",
+  "currency": "CNY",
+  "unit": "per million tokens",
+  "peak": {
+    "uncached_input": 2.0,
+    "cached_input": 0.04,
+    "output": 8.0
+  },
+  "off_peak": {
+    "uncached_input": 1.0,
+    "cached_input": 0.02,
+    "output": 4.0
+  },
+  "estimation": "Configured peak rates provide a conservative upper estimate; actual invoice not verified.",
+  "peak_rule": "Beijing time, non-holiday weekdays 09:00-12:00 and 14:00-18:00; other times off-peak."
+}

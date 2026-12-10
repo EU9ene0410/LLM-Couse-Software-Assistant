@@ -1,0 +1,9 @@
+# 代码专用模型的适配位置；未接入、未产生真实评估成绩。
+provider = "qwen"
+model = "USER_TO_CONFIRM_QWEN_CODER"
+base_url = ""
+api_key_env = "DASHSCOPE_API_KEY"
+max_calls = 10
+max_repairs = 3
+max_output_tokens = 4096
+docker_image = "swe-assistant-sandbox:local"

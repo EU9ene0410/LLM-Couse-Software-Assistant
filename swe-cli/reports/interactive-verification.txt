@@ -1,0 +1,17 @@
+Actual verification at 2026-11-11T19:23:47.403328+08:00
+
+Project Python 3.14.10 environment:
+............................sssss....................................... [ 91%]
+.......                                                                  [100%]
+=========================== short test summary info ============================
+SKIPPED [4] swe-cli/tests/test_docker_integration.py:15: Docker 集成未执行: 未安装 Docker；不会在宿主机运行生成的代码
+SKIPPED [1] swe-cli/tests/test_docker_integration.py:29: 按用户要求暂未接入 DeepSeek/Qwen，真实 API 冒烟测试待配置后实现
+74 passed, 5 skipped in 0.25s
+
+Fresh wheel installation, outside repository:
+............................sssss....................................... [ 91%]
+.......                                                                  [100%]
+=========================== short test summary info ============================
+SKIPPED [4] ../../../Users/eugene/Python_Code/LLM_software/swe-cli/tests/test_docker_integration.py:15: Docker 集成未执行: 未安装 Docker；不会在宿主机运行生成的代码
+SKIPPED [1] ../../../Users/eugene/Python_Code/LLM_software/swe-cli/tests/test_docker_integration.py:29: 按用户要求暂未接入 DeepSeek/Qwen，真实 API 冒烟测试待配置后实现
+74 passed, 5 skipped in 0.25s

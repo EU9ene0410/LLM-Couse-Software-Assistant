@@ -1,0 +1,24 @@
+# 官方直连。Key 仅从环境变量或交互时的隐藏输入读取，不写入此文件。
+provider = "deepseek"
+model = "deepseek-flash"
+base_url = "https://api.deepseek.com"
+api_key_env = "DEEPSEEK_API_KEY"
+thinking = "disabled"
+temperature = 0.0
+max_output_tokens = 4096
+max_calls = 10
+max_repairs = 3
+max_tool_calls = 80
+test_timeout = 30.0
+task_timeout = 600.0
+request_timeout = 60.0
+max_retries = 2
+max_input_tokens = 64000
+max_total_output_tokens = 32768
+docker_image = "swe-assistant-sandbox:local"
+# 单任务人民币预算；使用官方高峰价格上界，实际空闲时段费用可能更低。
+budget_cny = 0.20
+input_cny_per_million = 2.0
+cached_input_cny_per_million = 0.04
+output_cny_per_million = 8.0
+price_date = "2026-11-11"

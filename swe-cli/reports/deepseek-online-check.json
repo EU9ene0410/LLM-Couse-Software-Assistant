@@ -1,0 +1,25 @@
+{
+  "python": "3.14.10 (main, Oct 25 2026, 17:12:00) [Clang 21.0.0 (clang-2100.3.34.2)]",
+  "executable": "/Users/eugene/Python_Code/LLM_software/.venv/bin/python",
+  "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "cloud_adapter": "live",
+  "credential_present": true,
+  "docker_available": false,
+  "docker": "未安装 Docker；不会在宿主机运行生成的代码",
+  "online_request_sent": true,
+  "api_check": {
+    "ok": true,
+    "content": "OK",
+    "tool_calls": [],
+    "input_tokens": 8,
+    "output_tokens": 1,
+    "cached_tokens": 0,
+    "finish_reason": "stop",
+    "response_model": "deepseek-flash",
+    "request_id": "5cd00994-122e-4a48-b68b-8d029ce5e904",
+    "estimated_cost_cny": 2.4e-05
+  },
+  "cli_exit_code": 1
+}

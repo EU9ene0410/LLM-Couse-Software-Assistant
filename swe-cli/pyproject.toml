@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools==84.2.1", "wheel==0.48.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "swe-assistant-course"
+version = "0.1.0"
+description = "Python CLI 软件开发助手：受限工具、迭代修复与独立评估"
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+dependencies = ["typer==0.29.1"]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[project.scripts]
+swe-assistant = "swe_assistant.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.data-files]
+"share/swe-assistant/configs" = ["configs/*.toml"]
+"share/swe-assistant/examples/average" = ["examples/average/*.md", "examples/average/*.json"]
+"share/swe-assistant/examples/buggy_average" = ["examples/buggy_average/*.md", "examples/buggy_average/*.json"]
+"share/swe-assistant/examples/buggy_average/project" = ["examples/buggy_average/project/*.py"]
+"share/swe-assistant/examples/buggy_average/project/tests" = ["examples/buggy_average/project/tests/*.py"]
+"share/swe-assistant/examples/buggy_search" = ["examples/buggy_search/*.md", "examples/buggy_search/*.json"]
+"share/swe-assistant/examples/buggy_search/project" = ["examples/buggy_search/project/*.py"]
+"share/swe-assistant/examples/buggy_search/project/tests" = ["examples/buggy_search/project/tests/*.py"]
+"share/swe-assistant/docker" = ["docker/Dockerfile", "docker/requirements.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["docker: requires a running Docker daemon and built image", "api: reserved for real provider integration"]
+

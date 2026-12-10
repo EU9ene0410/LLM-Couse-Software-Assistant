@@ -1,0 +1,526 @@
+{
+  "schema_version": 1,
+  "seed": 20261111,
+  "human_eval_count": 20,
+  "custom_bug_count": 10,
+  "source": {
+    "url": "https://raw.githubusercontent.com/openai/human-eval/b9453e8f1865df0a0057a1383767caa400acfbcf/data/HumanEval.jsonl.gz",
+    "revision": "b9453e8f1865df0a0057a1383767caa400acfbcf",
+    "license": "MIT",
+    "sha256": "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef",
+    "imported_from_local_file": false
+  },
+  "reference_validation": "not_run",
+  "tasks": [
+    {
+      "id": "HumanEval/10",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_10.json",
+        "sha256": "69fddb9016d4647022ee953cfae61042e015bc8c49c92dea43be31ee917cd1ff"
+      },
+      "hidden": {
+        "path": "private/HumanEval_10/test_hidden.py",
+        "sha256": "f036240ce916e0d49b9018294305ff0150e5f19ae96d9986a9fec4926ee039c9"
+      },
+      "reference": {
+        "path": "private/HumanEval_10/reference.py",
+        "sha256": "4f93855da57c185ede19a14d11665607cecc1dd05277e38c4736ef3f7c56a9b4"
+      }
+    },
+    {
+      "id": "HumanEval/18",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_18.json",
+        "sha256": "19706a9a898b1fb3d8a8c167fed8078658a09e9b75eaca15e38e865362fe6682"
+      },
+      "hidden": {
+        "path": "private/HumanEval_18/test_hidden.py",
+        "sha256": "8a7a3486f43272f21e5d5ce857a05e750bc1d525a18593ffd40e748f7fbca4ba"
+      },
+      "reference": {
+        "path": "private/HumanEval_18/reference.py",
+        "sha256": "6bbf98aacc9fc764b75ea37319fc68fef68453dfd5e67703b6894379a97e039c"
+      }
+    },
+    {
+      "id": "HumanEval/28",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_28.json",
+        "sha256": "f46b93effaf1766da6cfb65f35b8de5dcbeba9d0920cb19a71caaff4b523115b"
+      },
+      "hidden": {
+        "path": "private/HumanEval_28/test_hidden.py",
+        "sha256": "79d582f53847432e77ac7f5343c06938f2b36b5f960b5774434ce1a6345f6aa7"
+      },
+      "reference": {
+        "path": "private/HumanEval_28/reference.py",
+        "sha256": "6adee129d74e8fadb0bda08ffab73b5277437b7b98db5fd44b13a14a5dd74b79"
+      }
+    },
+    {
+      "id": "HumanEval/29",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_29.json",
+        "sha256": "c1cecf67c21c1d5ebd623c5407cc513919973d56fdfc3cbc62d1a9025543bb00"
+      },
+      "hidden": {
+        "path": "private/HumanEval_29/test_hidden.py",
+        "sha256": "b049fcea677872a6314efd9108ad2bad7c2469a70fe6af141170882899ace1a7"
+      },
+      "reference": {
+        "path": "private/HumanEval_29/reference.py",
+        "sha256": "c6eec119a6156ac1d0ea03ee47936fe6df74952d9577e651474a3e8ac798b9cd"
+      }
+    },
+    {
+      "id": "HumanEval/36",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_36.json",
+        "sha256": "17a48585d4dbae97d34f3894a626da133adaa8d74996d94a7b070291ef754e5a"
+      },
+      "hidden": {
+        "path": "private/HumanEval_36/test_hidden.py",
+        "sha256": "be84bfcd96f23a63c9d70c3ff7cd43569efd9fdd141e7d08015e3951816aa9e1"
+      },
+      "reference": {
+        "path": "private/HumanEval_36/reference.py",
+        "sha256": "746507c9af7b2032ff0307d55be461982157ff5e5d472a2655f74a27be2df1c9"
+      }
+    },
+    {
+      "id": "HumanEval/40",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_40.json",
+        "sha256": "eaa6bb95a8a187adc02aa84d06194474d0d6ab8c25ebfffca810becae21bef9e"
+      },
+      "hidden": {
+        "path": "private/HumanEval_40/test_hidden.py",
+        "sha256": "e372f4131fcecca754ff1af0a038f1b29689e4d53e7b4c0bae3ebe51d3c79028"
+      },
+      "reference": {
+        "path": "private/HumanEval_40/reference.py",
+        "sha256": "bf64d3f74f320e1dba8a73fc566c425803cce815bfed8636a70c7d17d8d9f8e8"
+      }
+    },
+    {
+      "id": "HumanEval/46",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_46.json",
+        "sha256": "8486b4af059ae08327ccfe2883ae0a05aafc9cd421f7d8ffb2f145489c4109ae"
+      },
+      "hidden": {
+        "path": "private/HumanEval_46/test_hidden.py",
+        "sha256": "6df3139980718948ae7840ce261479b1b06168e8178f4c46af78db3287005364"
+      },
+      "reference": {
+        "path": "private/HumanEval_46/reference.py",
+        "sha256": "0b60dd4588f6ca8383258a1da68f6af57d253bd17fa72b7b04ba3ecc7823f318"
+      }
+    },
+    {
+      "id": "HumanEval/64",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_64.json",
+        "sha256": "18b74f6ee79cef4d6d17afe5e9c0f20e11e1293ec6e8c0160f9050055593b3d9"
+      },
+      "hidden": {
+        "path": "private/HumanEval_64/test_hidden.py",
+        "sha256": "a2c72cccc780c1bb21f072b79af5c6a03a13640ed1df733f96ec4fbb5dc27500"
+      },
+      "reference": {
+        "path": "private/HumanEval_64/reference.py",
+        "sha256": "b57f26df9f89ecbc78b70861bcdbd4f80a8bbeb48d0b105149796f70c3a987e2"
+      }
+    },
+    {
+      "id": "HumanEval/68",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_68.json",
+        "sha256": "bfcb5096317222d51cf47e603208ca756784deb9f84eeb76b7a2a0499023fee7"
+      },
+      "hidden": {
+        "path": "private/HumanEval_68/test_hidden.py",
+        "sha256": "798b5def3144abccf65d7df2cd40501ec13348e907d742f6c330772de0bfec68"
+      },
+      "reference": {
+        "path": "private/HumanEval_68/reference.py",
+        "sha256": "cfa3f5d6dfe2a5cf1736b076bb95426b2c090325976c8dea0900489cc2643d0b"
+      }
+    },
+    {
+      "id": "HumanEval/69",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_69.json",
+        "sha256": "13a6e72ce48a5771ef4cd5eda5da1fcbfb6d3b59a1d08b7974bd166bf450e345"
+      },
+      "hidden": {
+        "path": "private/HumanEval_69/test_hidden.py",
+        "sha256": "678e79270a9d00af2a9093975c2205d8242b07c601fb414ac079a28851fd9fad"
+      },
+      "reference": {
+        "path": "private/HumanEval_69/reference.py",
+        "sha256": "cfceb7d6996e32545a71eeea4d7a7de57d0ebfb49d4bce462f09c1d18104cf14"
+      }
+    },
+    {
+      "id": "HumanEval/73",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_73.json",
+        "sha256": "722a7faade0367a131893750016c2863c0ae7034665f9c8eca151516fa5b04ff"
+      },
+      "hidden": {
+        "path": "private/HumanEval_73/test_hidden.py",
+        "sha256": "13c52a0e851407ac5fb3d17cf890dfca5c4baccc958a6388f923847b387c4258"
+      },
+      "reference": {
+        "path": "private/HumanEval_73/reference.py",
+        "sha256": "85d6b6d07eba962c260ebe85c0ad5299d2db74ba41598b597bbfb6d55b53fa71"
+      }
+    },
+    {
+      "id": "HumanEval/80",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_80.json",
+        "sha256": "d16b2823042a4337ff93564aac42536378dbea6a4252017440c9c959e18ff3aa"
+      },
+      "hidden": {
+        "path": "private/HumanEval_80/test_hidden.py",
+        "sha256": "6f0ca902229f2e7755bdc128697ddaf887c0e4158aae38f8605d473bfc150ccb"
+      },
+      "reference": {
+        "path": "private/HumanEval_80/reference.py",
+        "sha256": "e478364eff25f6688683d37a57770ea316eaa4f042b631bba3214fa8b17d8b4b"
+      }
+    },
+    {
+      "id": "HumanEval/88",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_88.json",
+        "sha256": "bf3b90f8918b7be64fdb165683f5956ae5fd1c1d51fdba880b30d959582955f7"
+      },
+      "hidden": {
+        "path": "private/HumanEval_88/test_hidden.py",
+        "sha256": "ac1add9a6ad4306c204fdce5e63e896dfbdbc6cf10aaf7bf4edfd2ef7ddbeb34"
+      },
+      "reference": {
+        "path": "private/HumanEval_88/reference.py",
+        "sha256": "83a62fdae6c485c48f78c595036f34170abe7873e5f79ef9a3f72b1a938917d6"
+      }
+    },
+    {
+      "id": "HumanEval/92",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_92.json",
+        "sha256": "b190bbfbcd078bdc4b6bf41f6e867a282c5a19274b10708710dd9f61715f1efe"
+      },
+      "hidden": {
+        "path": "private/HumanEval_92/test_hidden.py",
+        "sha256": "a4eca8ae351227c7d2c4408e2577b18fefc53be880a32a307588ffb71f1f9605"
+      },
+      "reference": {
+        "path": "private/HumanEval_92/reference.py",
+        "sha256": "669dd7a9707995704189b0f7460846d16c147215d59518d4c0cb9373cd4130b8"
+      }
+    },
+    {
+      "id": "HumanEval/113",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_113.json",
+        "sha256": "914376a62e2b64eee7fae50df883d9c625a1682444d6f71078f145af7805a1a7"
+      },
+      "hidden": {
+        "path": "private/HumanEval_113/test_hidden.py",
+        "sha256": "388b46c7470d608799a6c757f51e7f8d581788aeab69239d6e6de4d4ef697331"
+      },
+      "reference": {
+        "path": "private/HumanEval_113/reference.py",
+        "sha256": "8771ce706f8b15b1198dc56aa057e977c0d6819afda6c17f0a0e7ac40bc2b0b4"
+      }
+    },
+    {
+      "id": "HumanEval/117",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_117.json",
+        "sha256": "5ff3ed4ef4591f25164ab8b5e6f3f299e8b835cd31b29a446d99e98b7a10b7dd"
+      },
+      "hidden": {
+        "path": "private/HumanEval_117/test_hidden.py",
+        "sha256": "00ee492ff5ce107398e035cb96d00d446d96db75a0f09489b5f307eaac88218c"
+      },
+      "reference": {
+        "path": "private/HumanEval_117/reference.py",
+        "sha256": "6e02953aefaca7a814e9fb5221f508ea102f49300d78b9bfc49644cd10726c08"
+      }
+    },
+    {
+      "id": "HumanEval/121",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_121.json",
+        "sha256": "66f9868a4d1e84ff399dbf6336aa513b686ea39a2e3e437f884892014b19bb6e"
+      },
+      "hidden": {
+        "path": "private/HumanEval_121/test_hidden.py",
+        "sha256": "8e074f813f81d1d979a3b064099c92f0881c595a075a424c07012440cd91ffe8"
+      },
+      "reference": {
+        "path": "private/HumanEval_121/reference.py",
+        "sha256": "a781ae58bb4bd14af2ba5ebca8f2c31dd00506d01e7d89924ef7bcef27ad84de"
+      }
+    },
+    {
+      "id": "HumanEval/122",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_122.json",
+        "sha256": "4f9339536ea6a733830aad218a98a485fac54928afb1942fe2054c1ca960f117"
+      },
+      "hidden": {
+        "path": "private/HumanEval_122/test_hidden.py",
+        "sha256": "070ff1b909e6cac23eb1a2e611006e083aedaafe43ef94941e0ff5d18afb6b2c"
+      },
+      "reference": {
+        "path": "private/HumanEval_122/reference.py",
+        "sha256": "7c306c495ebc194bd5dbaf9bd2f606fab303d1e2307d6436640d3271b762d8ff"
+      }
+    },
+    {
+      "id": "HumanEval/149",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_149.json",
+        "sha256": "b69e6f22ede288307562e5b9840621af6445f40055d31684c08cb9edbfd74e05"
+      },
+      "hidden": {
+        "path": "private/HumanEval_149/test_hidden.py",
+        "sha256": "c26cba1b92828f2071ce50ef4b3f24d6fb00b5c52fad8828a59ff65ce18659b6"
+      },
+      "reference": {
+        "path": "private/HumanEval_149/reference.py",
+        "sha256": "304bc7773070158a2b7b2c5e8489d9c19fc05f83551480106d7b8086a61050f3"
+      }
+    },
+    {
+      "id": "HumanEval/156",
+      "kind": "generate",
+      "source": "HumanEval",
+      "task": {
+        "path": "tasks/HumanEval_156.json",
+        "sha256": "ca29a3af7affa68193243461cedd906a6641e6cc291fd74424ae28d9562a2bd5"
+      },
+      "hidden": {
+        "path": "private/HumanEval_156/test_hidden.py",
+        "sha256": "83cb4d85cc5b22eba93d234ec101cb9f6b8d0c3c97af08495626965e8a8098f3"
+      },
+      "reference": {
+        "path": "private/HumanEval_156/reference.py",
+        "sha256": "800d032956b4c8c28e3e4ffdc7f35b01d8f8e87e7ec261f1d57703e7b19d1802"
+      }
+    },
+    {
+      "id": "bug/average",
+      "kind": "fix",
+      "source": "custom-bug-v1",
+      "task": {
+        "path": "tasks/bug_average.json",
+        "sha256": "ad21f619fadc189b36fda42f6c2b2d108ffb1ad7b9f484bf9a772a4a7883ed11"
+      },
+      "hidden": {
+        "path": "private/bug_average/test_hidden.py",
+        "sha256": "1452bf9dc9b68704a3b19d32fff47822da2ca26157f12a7857c120f9835559b2"
+      },
+      "reference": {
+        "path": "private/bug_average/reference.py",
+        "sha256": "7a440973a7c22b852f34ec0b3614acf6b8d4b0ec4bb0f09b96d54bd899a958c8"
+      }
+    },
+    {
+      "id": "bug/median",
+      "kind": "fix",
+      "source": "custom-bug-v1",
+      "task": {
+        "path": "tasks/bug_median.json",
+        "sha256": "b637f805dfc32287b33843ad6c97e0c1725df37ef53606109a982f2638f98ee0"
+      },
+      "hidden": {
+        "path": "private/bug_median/test_hidden.py",
+        "sha256": "53004da7df1a3f53332651776d0cdf300e47bebe39a929a3c575b79b6fc6d0fa"
+      },
+      "reference": {
+        "path": "private/bug_median/reference.py",
+        "sha256": "297825a5b49dca926337fff562b5e66c51af11799992f050730eaa4c2cb88a4a"
+      }
+    },
+    {
+      "id": "bug/factorial",
+      "kind": "fix",
+      "source": "custom-bug-v1",
+      "task": {
+        "path": "tasks/bug_factorial.json",
+        "sha256": "687d1d9a31330bd04bf2fc25b7c0d3600d7877d63074cac4c7eaf3c86444b084"
+      },
+      "hidden": {
+        "path": "private/bug_factorial/test_hidden.py",
+        "sha256": "bd87f243f88bd10d461c0152ea471ab0808a3bc1de089af2d64d71bbc527bd64"
+      },
+      "reference": {
+        "path": "private/bug_factorial/reference.py",
+        "sha256": "67cbb9b2c9e40eb4ce50dff6632633168efb40a7af5ca0e28d8f1c339942db85"
+      }
+    },
+    {
+      "id": "bug/chunks",
+      "kind": "fix",
+      "source": "custom-bug-v1",
+      "task": {
+        "path": "tasks/bug_chunks.json",
+        "sha256": "65921794b5df5ed91975ecec70770c7f96739c8a792163d7a215e83b919a3b52"
+      },
+      "hidden": {
+        "path": "private/bug_chunks/test_hidden.py",
+        "sha256": "7aab1d60f2f8aecec0bfb6d244a3e2cce20c6e7bee5257f8bb88be13e039598c"
+      },
+      "reference": {
+        "path": "private/bug_chunks/reference.py",
+        "sha256": "ac671a47cf938ebe347b6a403b020b857e23a1ff5915aee2b051faac8bccb0e5"
+      }
+    },
+    {
+      "id": "bug/binary_search",
+      "kind": "fix",
+      "source": "custom-bug-v1",
+      "task": {
+        "path": "tasks/bug_binary_search.json",
+        "sha256": "8384b76e39ae7d6dddb3732c57f49c720c20a475ce47ffd24b40f1c281e37f19"
+      },
+      "hidden": {
+        "path": "private/bug_binary_search/test_hidden.py",
+        "sha256": "e1a21b09704392778ca0476865b8cef63c32b776e64fe915fcf73c48370436a6"
+      },
+      "reference": {
+        "path": "private/bug_binary_search/reference.py",
+        "sha256": "c9023c46876211789c058695b1b0731baaa1b4517d08a8f0860b7194e85a2793"
+      }
+    },
+    {
+      "id": "bug/unique",
+      "kind": "fix",
+      "source": "custom-bug-v1",
+      "task": {
+        "path": "tasks/bug_unique.json",
+        "sha256": "e4e1aa5f9b0323c325e13b8cb2781173d191286890dd4fd1884691651808f83b"
+      },
+      "hidden": {
+        "path": "private/bug_unique/test_hidden.py",
+        "sha256": "2e9219f83c85c28588fd4e1937121918dba4babfeb8e543dfd5ae885b127ea11"
+      },
+      "reference": {
+        "path": "private/bug_unique/reference.py",
+        "sha256": "6e7d4433ebe41091d0514514f48c26c34631730a0e71e92c31f99bfee391f609"
+      }
+    },
+    {
+      "id": "bug/clamp",
+      "kind": "fix",
+      "source": "custom-bug-v1",
+      "task": {
+        "path": "tasks/bug_clamp.json",
+        "sha256": "2fd396a9e59915f61a9e7d865a36c585684c679706f142458f398d4b332cb5e2"
+      },
+      "hidden": {
+        "path": "private/bug_clamp/test_hidden.py",
+        "sha256": "3ab9b1029a33adfccdab7579e5405108039af8c77f6ffee78039702b4957451a"
+      },
+      "reference": {
+        "path": "private/bug_clamp/reference.py",
+        "sha256": "f7f8097bc41db6cdd0d83ca59cf0e9380170594634ddddcc25dbaca40e327e41"
+      }
+    },
+    {
+      "id": "bug/count_items",
+      "kind": "fix",
+      "source": "custom-bug-v1",
+      "task": {
+        "path": "tasks/bug_count_items.json",
+        "sha256": "0fc50e597d95c9a205c5243eebe8fbcaa93bb55ffa0f1a8956aff3e13ae2f4ab"
+      },
+      "hidden": {
+        "path": "private/bug_count_items/test_hidden.py",
+        "sha256": "bffc9ceeee43dee8656612704dfdeb42216cf7d0ed212158f03922e97967773a"
+      },
+      "reference": {
+        "path": "private/bug_count_items/reference.py",
+        "sha256": "1b2cb3555329c8234570193562066d72fc0a0b6d363d7e2f1162a5b58fe59a7b"
+      }
+    },
+    {
+      "id": "bug/merge_intervals",
+      "kind": "fix",
+      "source": "custom-bug-v1",
+      "task": {
+        "path": "tasks/bug_merge_intervals.json",
+        "sha256": "d52ab17a3eb791d6133ebc1e5c5b4f46f1441f4e7f99152c52a0bee87cdc4c1f"
+      },
+      "hidden": {
+        "path": "private/bug_merge_intervals/test_hidden.py",
+        "sha256": "c8d6ad0708965734b15a7a1344b06f2541866356756aeaca431cc54f0fb4ca06"
+      },
+      "reference": {
+        "path": "private/bug_merge_intervals/reference.py",
+        "sha256": "a2ce1b207c1de63e8ecc95887bfebca59fcd44e7f6cd4680d7fdc043e0058009"
+      }
+    },
+    {
+      "id": "bug/reverse_words",
+      "kind": "fix",
+      "source": "custom-bug-v1",
+      "task": {
+        "path": "tasks/bug_reverse_words.json",
+        "sha256": "9608fe26257baf419ccf37c4141ba0282deb9f6da1095dfd4ad04ee231ddfec9"
+      },
+      "hidden": {
+        "path": "private/bug_reverse_words/test_hidden.py",
+        "sha256": "7ae0d8d64f5589402ee92facd20d04a494b1a4e2e74d7d5792113aeceb801a24"
+      },
+      "reference": {
+        "path": "private/bug_reverse_words/reference.py",
+        "sha256": "0cbdd2175919d896bacf31d727d69f6a8ded478c153d04f15b7a5e1c92ac4392"
+      }
+    }
+  ]
+}

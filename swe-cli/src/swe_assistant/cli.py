@@ -1,0 +1,238 @@
+from dataclasses import asdict
+import getpass
+from pathlib import Path
+import json
+import os
+import platform
+import sys
+import uuid
+import warnings
+
+import typer
+
+from .agent import Agent
+from .config import load_config
+from .credentials import save_credential, delete_credential
+from .datasets import prepare_data, load_manifest
+from .evaluator import evaluate as evaluate_batch, validate_data as validate_dataset
+from .models import Task, ModelError
+from .costs import estimate_cny
+from .interactive import run_interactive
+from .providers import create_model
+from .reporting import build_report
+from .sandbox import DockerSandbox
+from .tools import project_files
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+ASSETS = SOURCE_ROOT if (SOURCE_ROOT / "pyproject.toml").exists() else Path(sys.prefix) / "share/swe-assistant"
+ROOT = SOURCE_ROOT if (SOURCE_ROOT / "pyproject.toml").exists() else Path.cwd() / "swe-assistant-workspace"
+app = typer.Typer(help="AI 软件开发助手：代码生成、Bug 修复、隔离测试和批量评估。无参数启动进入交互模式。",
+                  no_args_is_help=False, invoke_without_command=True, pretty_exceptions_enable=False)
+
+
+def progress(text):
+    typer.echo(text)
+
+
+def run_task(task, config, runs_dir, script, mode):
+    settings = load_config(config)
+    model = create_model(settings, script)
+    result, directory = Agent(settings, model, DockerSandbox(settings.docker_image), runs_dir, progress).run(task, mode)
+    typer.echo(f"任务状态：{result.status}\n结束原因：{result.stop_reason}")
+    if result.dev_tests:
+        typer.echo(f"开发测试：收集 {result.dev_tests.get('collected', 0)}，通过 {result.dev_tests.get('passed', 0)}")
+    if result.input_tokens is not None or result.output_tokens is not None:
+        typer.echo(f"Token：输入 {result.input_tokens}，输出 {result.output_tokens}，缓存命中 {result.cached_tokens}")
+    if result.estimated_cost_cny is not None:
+        typer.echo(f"费用估算：{result.estimated_cost_cny:.6f} 元（配置价格，账单以服务商为准）")
+    typer.echo(f"产物：{directory / 'workspace'}\n补丁：{directory / 'changes.patch'}\n结果：{directory / 'result.json'}")
+    return result, directory
+
+
+def task_exit_code(result):
+    return 0 if result.status == "completed" else 130 if result.status == "interrupted" else 1
+
+
+@app.callback()
+def entry(ctx: typer.Context):
+    if ctx.invoked_subcommand is None:
+        raise typer.Exit(run_interactive(config=ASSETS / "configs/deepseek.toml", runs_dir=ROOT / "runs",
+                                         script=None, mode="agent", task_runner=run_task))
+
+
+@app.command()
+def interactive(config: Path = typer.Option(ASSETS / "configs/deepseek.toml", help="模型 TOML 配置"),
+                runs_dir: Path = typer.Option(ROOT / "runs", help="任务运行记录目录"),
+                script: Path | None = typer.Option(None, help="仅 mock：离线响应 JSON"),
+                mode: str = typer.Option("agent", help="agent 或 baseline")):
+    """持续接收开发需求，完成任务后返回菜单；exit 或 0 退出。"""
+    raise typer.Exit(run_interactive(config=config, runs_dir=runs_dir, script=script, mode=mode, task_runner=run_task))
+
+
+@app.command("configure-key")
+def configure_key(config: Path = typer.Option(ASSETS / "configs/deepseek.toml"),
+                  delete: bool = typer.Option(False, "--delete", help="删除当前虚拟环境中保存的 Key")):
+    """隐藏输入 Key 并保存在当前虚拟环境；默认 600 文件权限。"""
+    settings = load_config(config)
+    if delete:
+        removed = delete_credential(settings.api_key_env)
+        typer.echo("已删除虚拟环境中保存的 Key。" if removed else "虚拟环境中没有该 Key。")
+        return
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            key = getpass.getpass("输入要保存到当前虚拟环境的 API Key（不回显）: ").strip()
+        except getpass.GetPassWarning:
+            raise ValueError("当前终端不能隐藏输入，未读取或保存 Key") from None
+    path = save_credential(settings.api_key_env, key)
+    typer.echo(f"Key 已保存：{path}\n文件权限：600；下次启动自动读取，环境变量优先。")
+
+
+@app.command()
+def doctor(config: Path = typer.Option(ASSETS / "configs/deepseek.toml", help="TOML 配置"),
+           online: bool = typer.Option(False, help="发送一次最多 32 输出 Token 的在线检查，可能产生少量费用")):
+    """检查解释器、凭证是否存在及 Docker；默认不发付费请求。"""
+    settings = load_config(config)
+    sandbox = DockerSandbox(settings.docker_image)
+    available, detail = sandbox.check()
+    backend = create_model(settings) if settings.provider != "mock" else None
+    ready = getattr(backend, "ready", False)
+    info = {"python": sys.version, "executable": sys.executable, "platform": platform.platform(),
+            "provider": settings.provider, "model": settings.model,
+            "cloud_adapter": getattr(backend, "backend_kind", "offline replay only"),
+            "credential_present": bool(os.environ.get(settings.api_key_env)),
+            "docker_available": available, "docker": detail,
+            "online_request_sent": False, "api_check": None}
+    if online:
+        if not ready:
+            info["api_check"] = {"ok": False, "error": "当前 provider 未接入在线模型"}
+        else:
+            try:
+                response = backend.complete([{"role": "user", "content": "Reply with OK."}], [],
+                                            max_tokens=min(32, settings.max_output_tokens), timeout=min(20, settings.request_timeout))
+                info["online_request_sent"] = True
+                info["api_check"] = {"ok": response.finish_reason == "stop" and bool(response.content.strip()), **asdict(response),
+                                     "estimated_cost_cny": estimate_cny(settings, response.input_tokens, response.output_tokens, response.cached_tokens)}
+            except ModelError as exc:
+                info["online_request_sent"] = exc.request_sent
+                info["api_check"] = {"ok": False, "error": str(exc), "retryable": exc.retryable}
+    typer.echo(json.dumps(info, ensure_ascii=False, indent=2))
+    api_ok = settings.provider == "mock" or (ready and info["credential_present"])
+    if online:
+        api_ok = bool(info["api_check"]["ok"])
+    if not available or not api_ok:
+        raise typer.Exit(1)
+
+
+@app.command()
+def generate(task_file: Path = typer.Option(..., exists=True, dir_okay=False, help="UTF-8 自然语言需求"),
+             config: Path = typer.Option(ASSETS / "configs/deepseek.toml"),
+             runs_dir: Path = typer.Option(ROOT / "runs"),
+             script: Path | None = typer.Option(None, help="仅 mock：离线模型响应 JSON"),
+             mode: str = typer.Option("agent", help="agent 或 baseline"),
+             entry_point: str = typer.Option("", help="可选入口函数名")):
+    """从需求生成代码与开发测试。"""
+    task = Task("generate/" + task_file.parent.name + "/" + uuid.uuid4().hex[:8], "generate",
+                task_file.read_text(encoding="utf-8"), entry_point=entry_point)
+    result, _ = run_task(task, config, runs_dir, script, mode)
+    raise typer.Exit(task_exit_code(result))
+
+
+@app.command()
+def fix(project: Path = typer.Option(..., exists=True, file_okay=False),
+        task_file: Path = typer.Option(..., exists=True, dir_okay=False),
+        config: Path = typer.Option(ASSETS / "configs/deepseek.toml"),
+        runs_dir: Path = typer.Option(ROOT / "runs"),
+        error: str = typer.Option("", help="已有的错误信息"),
+        script: Path | None = typer.Option(None),
+        mode: str = typer.Option("agent")):
+    """复制输入项目后修复，保留原项目与修改补丁。"""
+    requirement = task_file.read_text(encoding="utf-8")
+    if error:
+        requirement += "\n用户提供的错误信息：\n" + error
+    task = Task("fix/" + project.name + "/" + uuid.uuid4().hex[:8], "fix", requirement,
+                initial_files=project_files(project))
+    result, _ = run_task(task, config, runs_dir, script, mode)
+    raise typer.Exit(task_exit_code(result))
+
+
+@app.command("prepare-data")
+def prepare_data_command(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json"),
+                         source_file: Path | None = typer.Option(None, help="可选：已下载的官方 HumanEval.jsonl.gz")):
+    """固定种子准备 20 道 HumanEval 和 10 道自定义 Bug；不运行题目代码。"""
+    data, created = prepare_data(manifest, source_file)
+    typer.echo(f"{'已生成' if created else '已验证并保留现有'}清单：{manifest}\n任务数：{len(data['tasks'])}；seed={data['seed']}")
+    typer.echo("参考实现及初始 Bug 的 Docker 验证尚需 validate-data；隐藏数据不进入 Agent 工作区。")
+
+
+@app.command("validate-data")
+def validate_data_command(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json", exists=True),
+                          config: Path = typer.Option(ASSETS / "configs/deepseek.toml")):
+    """在 Docker 中确认参考实现通过、自定义初始 Bug 被检出。"""
+    settings = load_config(config)
+    outcome = validate_dataset(manifest, DockerSandbox(settings.docker_image), settings.test_timeout, progress)
+    typer.echo(f"验证 {'通过' if outcome['valid'] else '失败'}：{manifest.with_suffix('.validation.json')}")
+    raise typer.Exit(0 if outcome["valid"] else 1)
+
+
+@app.command()
+def evaluate(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json", exists=True),
+             mode: str = typer.Option("agent"),
+             config: Path = typer.Option(ASSETS / "configs/deepseek.toml"),
+             runs_dir: Path = typer.Option(ROOT / "runs")):
+    """串行批量评估；保留所有任务，独立验收不反馈给 Agent。"""
+    if mode not in {"baseline", "agent"}:
+        raise ValueError("--mode 必须为 baseline 或 agent")
+    settings = load_config(config)
+    if settings.provider == "mock":
+        raise ValueError("正式 evaluate 不接受 mock；请使用 demo 验证离线回放")
+    data = load_manifest(manifest)
+    typer.echo(f"预定任务：{len(data['tasks'])}；模型：{settings.provider}/{settings.model}；模式：{mode}")
+    typer.echo(f"单任务最多 {settings.max_calls} 次请求；任务预算 USD：{settings.budget_usd if settings.budget_usd is not None else '未设置'}；实际费用估算：unknown（无真实 usage）")
+    if settings.budget_cny is not None:
+        typer.echo(f"单任务人民币预算：{settings.budget_cny:.2f} 元；整批上限：{settings.budget_cny * len(data['tasks']):.2f} 元。")
+    # Explicitly fail before constructing an experiment that cannot call a real provider.
+    if not getattr(create_model(settings), "ready", False):
+        raise ValueError("云端接口按要求尚未接入，正式评估暂不可运行；未发送请求、未生成伪实验结果")
+    directory = evaluate_batch(manifest, mode, settings, lambda: create_model(settings),
+                               DockerSandbox(settings.docker_image), runs_dir, progress)
+    typer.echo(f"批次记录：{directory}")
+
+
+@app.command()
+def report(runs_dir: Path = typer.Option(ROOT / "runs"),
+           output: Path = typer.Option(ROOT / "reports/evaluation.md")):
+    """从既有 JSON 记录重算 Markdown、JSON、CSV；不调用模型。"""
+    count, errors = build_report(runs_dir, output)
+    typer.echo(f"已汇总 {count} 条记录：{output}")
+    if errors:
+        typer.echo(f"有 {len(errors)} 条无法读取的记录，已在报告列出。", err=True)
+        raise typer.Exit(1)
+
+
+@app.command()
+def demo(case: str = typer.Option("average", help="generate / average / search"),
+         runs_dir: Path = typer.Option(ROOT / "runs")):
+    """离线响应演示（明确标记模拟），仍需 Docker 执行代码。"""
+    folders = {"generate": "average", "average": "buggy_average", "search": "buggy_search"}
+    if case not in folders:
+        raise ValueError("--case 必须为 generate、average 或 search")
+    folder = ASSETS / "examples" / folders[case]
+    task = Task("demo/" + case, "generate" if case == "generate" else "fix",
+                (folder / "task.md").read_text(encoding="utf-8"),
+                initial_files={} if case == "generate" else project_files(folder / "project"), source="offline-demo")
+    typer.echo("离线响应回放：不会调用云端模型，不计入真实模型实验。测试仍只在 Docker 执行。")
+    result, _ = run_task(task, ASSETS / "configs/mock.toml", runs_dir, folder / "responses.json", "agent")
+    raise typer.Exit(task_exit_code(result))
+
+
+def main():
+    try:
+        app()
+    except (ValueError, OSError, TypeError, KeyError) as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise SystemExit(2) from None
+
+
+if __name__ == "__main__":
+    main()

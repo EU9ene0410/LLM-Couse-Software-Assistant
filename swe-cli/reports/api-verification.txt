@@ -1,0 +1,17 @@
+Actual verification at 2026-11-11T20:24:37.693904+08:00
+
+Project environment (no paid requests):
+............................sssss....................................... [ 70%]
+..............................                                           [100%]
+=========================== short test summary info ============================
+SKIPPED [4] swe-cli/tests/test_docker_integration.py:16: Docker 集成未执行: 未安装 Docker；不会在宿主机运行生成的代码
+SKIPPED [1] swe-cli/tests/test_docker_integration.py:31: 真实 API 测试需显式设置 SWE_ASSISTANT_RUN_API_TESTS=1 和 DEEPSEEK_API_KEY；普通测试不发请求
+97 passed, 5 skipped in 0.33s
+
+Fresh wheel, outside repository (no paid requests):
+............................sssss....................................... [ 70%]
+..............................                                           [100%]
+=========================== short test summary info ============================
+SKIPPED [4] ../../../Users/eugene/Python_Code/LLM_software/swe-cli/tests/test_docker_integration.py:16: Docker 集成未执行: 未安装 Docker；不会在宿主机运行生成的代码
+SKIPPED [1] ../../../Users/eugene/Python_Code/LLM_software/swe-cli/tests/test_docker_integration.py:31: 真实 API 测试需显式设置 SWE_ASSISTANT_RUN_API_TESTS=1 和 DEEPSEEK_API_KEY；普通测试不发请求
+97 passed, 5 skipped in 0.35s

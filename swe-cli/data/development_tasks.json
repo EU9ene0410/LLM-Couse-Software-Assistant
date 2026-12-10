@@ -1,0 +1,37 @@
+[
+  {
+    "id": "dev/add",
+    "kind": "generate",
+    "requirement": "实现 add(a, b)，返回两数之和。",
+    "source": "development-only",
+    "initial_files": {}
+  },
+  {
+    "id": "dev/palindrome",
+    "kind": "generate",
+    "requirement": "实现 is_palindrome(text)，忽略大小写和非字母数字字符判断回文。",
+    "source": "development-only",
+    "initial_files": {}
+  },
+  {
+    "id": "dev/flatten",
+    "kind": "generate",
+    "requirement": "实现 flatten(rows)，将二维列表按行展开，不修改输入。",
+    "source": "development-only",
+    "initial_files": {}
+  },
+  {
+    "id": "dev/fibonacci",
+    "kind": "generate",
+    "requirement": "实现 fibonacci(n)，返回第 n 个斐波那契数，F(0)=0，F(1)=1，负数抛出 ValueError。",
+    "source": "development-only",
+    "initial_files": {}
+  },
+  {
+    "id": "dev/normalize",
+    "kind": "generate",
+    "requirement": "实现 normalize_spaces(text)，将连续空白折叠为一个空格并去除首尾空白。",
+    "source": "development-only",
+    "initial_files": {}
+  }
+]

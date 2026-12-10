@@ -1,0 +1,123 @@
+{
+  "verified_at": "2026-11-11T20:19:02.737381+08:00",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "thinking": "disabled",
+  "credential_storage": "process environment only, not persisted",
+  "tool_roundtrip": {
+    "ok": true,
+    "first": {
+      "content": "",
+      "tool_calls": [
+        {
+          "id": "call_00_JJWu5KxjYzrT9tbTvuLt2466",
+          "name": "echo_probe",
+          "arguments": {
+            "value": "swe-cli-probe"
+          }
+        }
+      ],
+      "input_tokens": 308,
+      "output_tokens": 43,
+      "cached_tokens": 0,
+      "finish_reason": "tool_calls",
+      "response_model": "deepseek-flash",
+      "request_id": "5619e589-712c-49f7-bc15-acccaec620c8"
+    },
+    "second": {
+      "content": "probe-ok",
+      "tool_calls": [],
+      "input_tokens": 369,
+      "output_tokens": 4,
+      "cached_tokens": 128,
+      "finish_reason": "stop",
+      "response_model": "deepseek-flash",
+      "request_id": "1748e8e7-3c11-4f6c-aa98-acdbea9c39ec"
+    },
+    "estimated_cost_cny": 0.00147912
+  },
+  "agent_result": {
+    "task_id": "api-integration/average",
+    "run_id": "cbd481e8d3a24a84b6f456b9bf656627",
+    "mode": "agent",
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "source": "api-integration-smoke",
+    "status": "sandbox_error",
+    "stop_reason": "未安装 Docker；不会在宿主机运行生成的代码",
+    "generated_files": [
+      "solution.py",
+      "tests/test_solution.py"
+    ],
+    "dev_tests": {
+      "call_id": "call_00_txO4P3CowUfieBWNIXeM0915",
+      "ok": false,
+      "stdout": "",
+      "stderr": "未安装 Docker；不会在宿主机运行生成的代码",
+      "exit_code": null,
+      "duration": 0.0,
+      "timed_out": false,
+      "collected": 0,
+      "passed": 0,
+      "error_kind": "sandbox_error",
+      "truncated": false
+    },
+    "independent_tests": null,
+    "resolved": null,
+    "calls": 2,
+    "retries": 0,
+    "repairs": 0,
+    "tool_calls": 3,
+    "test_runs": 1,
+    "input_tokens": 1981,
+    "output_tokens": 338,
+    "cached_tokens": 1024,
+    "estimated_cost_usd": null,
+    "estimated_cost_cny": 0.00465896,
+    "response_model": "deepseek-flash",
+    "unknown_cost_requests": 0,
+    "duration": 3.58642608300579,
+    "started_at": "2026-11-11T12:18:59.149666+00:00",
+    "simulated": false,
+    "config": {
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "base_url": "https://api.deepseek.com",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "thinking": "disabled",
+      "temperature": 0.0,
+      "max_output_tokens": 2048,
+      "max_calls": 4,
+      "max_repairs": 3,
+      "max_tool_calls": 80,
+      "test_timeout": 30.0,
+      "task_timeout": 120,
+      "request_timeout": 30,
+      "max_retries": 0,
+      "max_input_tokens": 16000,
+      "max_total_output_tokens": 32768,
+      "budget_usd": null,
+      "input_usd_per_million": null,
+      "output_usd_per_million": null,
+      "price_date": "2026-11-11",
+      "budget_cny": 0.1,
+      "input_cny_per_million": 2.0,
+      "cached_input_cny_per_million": 0.04,
+      "output_cny_per_million": 8.0,
+      "docker_image": "swe-assistant-sandbox:local"
+    },
+    "environment": {
+      "python": "3.14.10 (main, Oct 25 2026, 17:12:00) [Clang 21.0.0 (clang-2100.3.34.2)]",
+      "executable": "/Users/eugene/Python_Code/LLM_software/.venv/bin/python",
+      "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+      "sandbox": {
+        "image": "swe-assistant-sandbox:local",
+        "verified": false
+      }
+    },
+    "batch_id": null,
+    "task_fingerprint": "f3623b0d36c9db2a88517d86b166c173183ceba6ec34514b3912790892e54bfb",
+    "model_backend": "live"
+  },
+  "run_directory": "/Users/eugene/Python_Code/LLM_software/swe-cli/runs/api-integration/cbd481e8d3a24a84b6f456b9bf656627"
+}

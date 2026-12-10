@@ -1,0 +1,17 @@
+.venv/
+.swe-assistant/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.env
+*.key
+runs/
+data/raw/
+data/private/
+data/tasks/
+data/*manifest.json
+data/*.validation.json
+!data/eval_manifest.plan.json
+

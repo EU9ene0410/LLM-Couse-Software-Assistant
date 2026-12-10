@@ -1,0 +1,6 @@
+provider = "mock"
+model = "scripted-offline-not-a-real-llm"
+max_calls = 10
+max_repairs = 3
+max_output_tokens = 4096
+docker_image = "swe-assistant-sandbox:local"

@@ -1,0 +1,12 @@
+{
+  "python": "3.14.10 (main, Oct 25 2026, 17:12:00) [Clang 21.0.0 (clang-2100.3.34.2)]",
+  "executable": "/Users/eugene/Python_Code/LLM_software/.venv/bin/python",
+  "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+  "provider": "deepseek",
+  "model": "USER_TO_CONFIRM",
+  "cloud_adapter": "reserved",
+  "credential_present": false,
+  "docker_available": false,
+  "docker": "未安装 Docker；不会在宿主机运行生成的代码",
+  "online_request_sent": false
+}
