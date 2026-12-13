@@ -4,7 +4,9 @@ from pathlib import Path
 import difflib
 import hashlib
 import json
+import math
 import platform
+import re
 import sys
 import time
 import uuid
@@ -27,6 +29,39 @@ class StopRun(Exception):
         self.status, self.reason = status, reason
 
 
+def _estimate_text_tokens(text: str) -> int:
+    """Conservative character-aware token upper bound (avoids 3x UTF-8 byte inflation on CJK)."""
+    ascii_chars = sum(1 for ch in text if ord(ch) < 128)
+    non_ascii_chars = len(text) - ascii_chars
+    return non_ascii_chars + math.ceil(ascii_chars / 2.5)
+
+
+def _extract_baseline_files(raw: str) -> dict[str, str]:
+    content = raw.strip()
+    candidates = [content]
+    for match in re.finditer(r"```(?:json|JSON)?\s*\r?\n(.*?)```", content, re.DOTALL):
+        candidates.append(match.group(1).strip())
+    first_brace = content.find("{")
+    if first_brace != -1:
+        candidates.append(content[first_brace:])
+    decoder = json.JSONDecoder()
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            data = json.loads(candidate)
+        except ValueError:
+            try:
+                data, _ = decoder.raw_decode(candidate)
+            except ValueError:
+                continue
+        if (isinstance(data, dict) and set(data) == {"files"}
+                and isinstance(data["files"], dict) and data["files"]
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in data["files"].items())):
+            return data["files"]
+    raise ValueError("基线必须返回包含非空 files 映射的 JSON 对象")
+
+
 class Agent:
     def __init__(self, config: AgentConfig, model, sandbox, runs_dir: Path, progress=None):
         self.config, self.model, self.sandbox, self.runs_dir = config, model, sandbox, runs_dir
@@ -44,7 +79,7 @@ class Agent:
                            model_backend=getattr(self.model, "backend_kind", "external"),
                            task_fingerprint=hashlib.sha256(json.dumps(task.public_dict(), sort_keys=True).encode()).hexdigest(),
                            environment={"python": sys.version, "executable": sys.executable, "platform": platform.platform()})
-        recorder = Recorder(directory)
+        recorder = Recorder(directory, secret_envs=(self.config.api_key_env,))
         tools = FileTools(directory / "workspace", self.sandbox)
         messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": json.dumps(task.public_dict(), ensure_ascii=False)}]
         used_ids = set()
@@ -54,6 +89,8 @@ class Agent:
         token_totals = [0, 0, 0]
         token_known = [True, True, True]
         output_charge = 0
+        calibrated_payload = None
+        calibrated_tokens = None
         repair_pending = False
         repair_started = False
         empty_turns = 0
@@ -66,14 +103,19 @@ class Agent:
                 raise StopRun("limit_reached", "达到任务时间上限")
 
         def request(tool_schemas):
-            nonlocal spent, spent_cny, all_usage_known, output_charge
+            nonlocal spent, spent_cny, all_usage_known, output_charge, calibrated_payload, calibrated_tokens
             attempt = 0
             while True:
                 check_time()
                 if result.calls >= self.config.max_calls:
                     raise StopRun("limit_reached", "达到模型调用次数上限（含重试）")
-                # UTF-8 bytes + protocol allowance conservatively bound request input.
-                input_bound = len(json.dumps(messages, ensure_ascii=False).encode()) + len(json.dumps(tool_schemas).encode()) + 4096
+                serialized_payload = json.dumps(messages, ensure_ascii=False) + json.dumps(tool_schemas, ensure_ascii=False)
+                input_bytes = len(serialized_payload.encode("utf-8"))
+                if calibrated_payload is not None and calibrated_tokens is not None and serialized_payload.startswith(calibrated_payload):
+                    delta = serialized_payload[len(calibrated_payload):]
+                    input_bound = calibrated_tokens + _estimate_text_tokens(delta) + 64
+                else:
+                    input_bound = _estimate_text_tokens(serialized_payload) + 256
                 if input_bound > self.config.max_input_tokens:
                     raise StopRun("limit_reached", "上下文超过保守输入 Token 上限")
                 available = min(self.config.max_output_tokens, self.config.max_total_output_tokens - output_charge)
@@ -89,7 +131,7 @@ class Agent:
                     raise StopRun("limit_reached", "人民币预算不足以预留下一次请求的最坏费用")
                 result.calls += 1
                 self.progress(f"{task.id} | 模型请求 {result.calls} | {mode}")
-                recorder.event("model_request", call=result.calls, max_tokens=available, input_bound=input_bound)
+                recorder.event("model_request", call=result.calls, max_tokens=available, input_bound=input_bound, input_bytes=input_bytes)
                 try:
                     response = self.model.complete(messages, tool_schemas, max_tokens=available,
                                                    timeout=min(self.config.request_timeout, remaining()))
@@ -134,6 +176,9 @@ class Agent:
                     spent += (response.input_tokens * self.config.input_usd_per_million + response.output_tokens * self.config.output_usd_per_million) / 1_000_000
                 if response.input_tokens is not None and response.output_tokens is not None:
                     spent_cny += estimate_cny(self.config, response.input_tokens, response.output_tokens, response.cached_tokens) or 0.0
+                if response.input_tokens is not None:
+                    calibrated_payload = serialized_payload
+                    calibrated_tokens = response.input_tokens
                 if response.response_model:
                     result.response_model = response.response_model
                 recorder.event("model_response", content=response.content[:12000], content_truncated=len(response.content) > 12000,
@@ -166,11 +211,12 @@ class Agent:
         def verified():
             files = file_map(tools.root)
             if not any(p.endswith(".py") and not is_test(p) for p in files):
-                return False
+                return False, None
+            controller_check = None
             if tools.last_test is None or tools.fingerprint() != tools.last_test_fingerprint:
-                response = test(ToolCall("controller-" + uuid.uuid4().hex, "run_tests", {}))
-                messages.append({"role": "user", "content": "控制程序开发测试结果：" + json.dumps(asdict(response), ensure_ascii=False)})
-            return bool(tools.last_test and tools.last_test.ok and tools.last_test.collected > 0)
+                controller_check = test(ToolCall("controller-" + uuid.uuid4().hex, "run_tests", {}))
+            ok = bool(tools.last_test and tools.last_test.ok and tools.last_test.collected > 0)
+            return ok, controller_check
 
         try:
             recorder.event("started", task=task.public_dict(), config=asdict(self.config), mode=mode)
@@ -181,28 +227,32 @@ class Agent:
                 messages[0]["content"] += '\n本次为一次生成基线，只返回 JSON：{"files":{"solution.py":"完整代码","tests/test_solution.py":"测试代码"}}，不调用工具。'
                 response = request([])
                 if response.tool_calls:
-                    raise StopRun("invalid_task", "基线输出不允许工具调用")
-                content = response.content.strip()
-                if content.startswith("```json\n") and content.endswith("```"):
-                    content = content[8:-3]
-                data = json.loads(content)
-                if not isinstance(data, dict) or set(data) != {"files"} or not isinstance(data["files"], dict) or not data["files"]:
-                    raise ValueError("基线必须返回非空 files 对象")
-                for path, text in data["files"].items():
-                    tools.write(path, text)
-                if verified():
+                    raise StopRun("invalid_output", "基线输出不允许工具调用")
+                try:
+                    baseline_files = _extract_baseline_files(response.content)
+                    for path, text in baseline_files.items():
+                        tools.write(path, text)
+                except (OSError, ValueError, TypeError, KeyError) as exc:
+                    raise StopRun("invalid_output", f"基线输出格式或文件路径无效: {exc}") from None
+                ok, _ = verified()
+                if ok:
                     raise StopRun("completed", "一次生成产物与开发测试通过")
                 raise StopRun("failed_tests", "一次生成开发测试未通过；未反馈或修复")
             while True:
                 response = request(TOOL_SCHEMAS)
                 if not response.tool_calls:
-                    if verified():
+                    ok, controller_check = verified()
+                    if ok:
                         raise StopRun("completed", "最终产物存在且当前版本开发测试通过")
                     empty_turns += 1
                     if empty_turns >= 2:
                         raise StopRun("limit_reached", "连续两次无工具操作且未交付通过测试的产物")
                     messages.append({"role": "assistant", "content": response.content})
-                    messages.append({"role": "user", "content": "尚未完成。请使用工具写入代码和开发测试，运行测试；若失败，先简述诊断再修复。"})
+                    reminder = "尚未完成。请使用工具写入代码和开发测试，运行测试；若失败，先简述诊断再修复。"
+                    if controller_check is not None:
+                        summary = tools.history_message(controller_check)["content"]
+                        reminder = f"控制程序开发测试结果：{summary}\n{reminder}"
+                    messages.append({"role": "user", "content": reminder})
                     continue
                 empty_turns = 0
                 calls = response.tool_calls
@@ -212,6 +262,7 @@ class Agent:
                 used_ids.update(ids)
                 messages.append({"role": "assistant", "content": response.content,
                                  "tool_calls": [{"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)}} for c in calls]})
+                ran_failing_test = False
                 for call in calls:
                     check_time()
                     if result.tool_calls >= self.config.max_tool_calls:
@@ -224,13 +275,17 @@ class Agent:
                             raise StopRun("limit_reached", "达到失败反馈后的修复轮数上限")
                     self.progress(f"{task.id} | {call.name}")
                     output = test(call) if call.name == "run_tests" else tools.execute(call, self.config.test_timeout)
-                    if call.name != "run_tests":
+                    if call.name == "run_tests":
+                        ran_failing_test = not output.ok
+                    else:
                         recorder.event("tool_result", **asdict(output))
+                        if modifying and output.ok:
+                            ran_failing_test = False
                     if modifying and output.ok and repair_pending and not repair_started:
                         result.repairs += 1
                         repair_started = True
                     messages.append(tools.history_message(output))
-                if tools.last_test and not tools.last_test.ok:
+                if ran_failing_test:
                     messages.append({"role": "user", "content": "开发测试失败。请简短说明原因和修改摘要，再调用工具修复；隐藏验收不可见。"})
         except StopRun as exc:
             result.status, result.stop_reason = exc.status, str(exc.reason)

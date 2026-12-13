@@ -4,7 +4,11 @@ from pathlib import Path
 import csv
 import json
 import os
+import re
 import statistics
+
+SECRET_NAME_TOKENS = {"KEY", "KEYS", "TOKEN", "SECRET", "SECRETS", "PASSWORD", "PASSWD"}
+NON_SECRET_VALUES = {"disabled", "enabled", "true", "false", "unknown", "default", "none", "null"}
 
 
 def now():
@@ -12,21 +16,39 @@ def now():
 
 
 class Recorder:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, secret_envs: tuple[str, ...] = ()):
         self.directory = directory
-        # Snapshot values, never names-to-values or the complete environment.
-        self.secrets = [value for key, value in os.environ.items()
-                        if any(s in key.upper() for s in ("KEY", "TOKEN", "SECRET", "PASSWORD")) and len(value) >= 6]
+        self.secret_envs = tuple(name for name in secret_envs if isinstance(name, str) and name)
+        self._initial_secrets = self._collect_secrets()
 
-    def clean(self, value):
+    def _is_secret_env_name(self, key: str) -> bool:
+        if key in self.secret_envs:
+            return True
+        tokens = set(re.split(r"[^A-Z0-9]+", key.upper()))
+        return bool(tokens & SECRET_NAME_TOKENS)
+
+    def _collect_secrets(self) -> set[str]:
+        found = set()
+        for key, value in os.environ.items():
+            if not self._is_secret_env_name(key):
+                continue
+            if len(value) >= 6 and value.strip().lower() not in NON_SECRET_VALUES:
+                found.add(value)
+        return found
+
+    def _active_secrets(self) -> list[str]:
+        return sorted(self._initial_secrets | self._collect_secrets(), key=len, reverse=True)
+
+    def clean(self, value, _secrets=None):
+        secrets = self._active_secrets() if _secrets is None else _secrets
         if isinstance(value, str):
-            for secret in self.secrets:
+            for secret in secrets:
                 value = value.replace(secret, "[REDACTED]")
             return value
         if isinstance(value, dict):
-            return {k: self.clean(v) for k, v in value.items()}
+            return {k: self.clean(v, secrets) for k, v in value.items()}
         if isinstance(value, (list, tuple)):
-            return [self.clean(v) for v in value]
+            return [self.clean(v, secrets) for v in value]
         return value
 
     def event(self, event, **payload):

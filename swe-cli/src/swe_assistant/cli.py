@@ -12,7 +12,7 @@ import typer
 
 from .agent import Agent
 from .config import load_config
-from .credentials import save_credential, delete_credential
+from .credentials import load_credential, save_credential, delete_credential
 from .datasets import prepare_data, load_manifest
 from .evaluator import evaluate as evaluate_batch, validate_data as validate_dataset
 from .models import Task, ModelError
@@ -97,15 +97,25 @@ def doctor(config: Path = typer.Option(ASSETS / "configs/deepseek.toml", help="T
     available, detail = sandbox.check()
     backend = create_model(settings) if settings.provider != "mock" else None
     ready = getattr(backend, "ready", False)
+    credential_present = False
+    credential_error = None
+    if settings.provider != "mock":
+        try:
+            credential_present = bool(load_credential(settings.api_key_env))
+        except (OSError, ValueError) as exc:
+            credential_error = str(exc)
     info = {"python": sys.version, "executable": sys.executable, "platform": platform.platform(),
             "provider": settings.provider, "model": settings.model,
             "cloud_adapter": getattr(backend, "backend_kind", "offline replay only"),
-            "credential_present": bool(os.environ.get(settings.api_key_env)),
+            "credential_present": credential_present,
+            "credential_error": credential_error,
             "docker_available": available, "docker": detail,
             "online_request_sent": False, "api_check": None}
     if online:
         if not ready:
             info["api_check"] = {"ok": False, "error": "当前 provider 未接入在线模型"}
+        elif credential_error is not None:
+            info["api_check"] = {"ok": False, "error": f"本地密钥文件异常：{credential_error}", "retryable": False}
         else:
             try:
                 response = backend.complete([{"role": "user", "content": "Reply with OK."}], [],
@@ -117,7 +127,7 @@ def doctor(config: Path = typer.Option(ASSETS / "configs/deepseek.toml", help="T
                 info["online_request_sent"] = exc.request_sent
                 info["api_check"] = {"ok": False, "error": str(exc), "retryable": exc.retryable}
     typer.echo(json.dumps(info, ensure_ascii=False, indent=2))
-    api_ok = settings.provider == "mock" or (ready and info["credential_present"])
+    api_ok = settings.provider == "mock" or (ready and credential_present and credential_error is None)
     if online:
         api_ok = bool(info["api_check"]["ok"])
     if not available or not api_ok:

@@ -190,5 +190,12 @@ class FileTools:
                               duration=time.monotonic() - started)
 
     def history_message(self, result):
+        payload = asdict(result)
+        if result.exit_code is not None:
+            for field, half in (("stdout", 4000), ("stderr", 2000)):
+                text = payload.get(field) or ""
+                if len(text) > half * 2:
+                    payload[field] = text[:half] + "\n...[中间输出已省略]...\n" + text[-half:]
+                    payload["truncated"] = True
         return {"role": "tool", "tool_call_id": result.call_id,
-                "content": json.dumps(asdict(result), ensure_ascii=False)}
+                "content": json.dumps(payload, ensure_ascii=False)}

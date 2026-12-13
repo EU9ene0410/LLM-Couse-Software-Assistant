@@ -74,3 +74,44 @@ def test_docker_flags_hidden_file_selection_bounded_output_and_cleanup(tmp_path,
 def test_additional_pytest_plugin_is_rejected():
     with pytest.raises(ValueError, match="插件"):
         reject_plugin_injection({"tests/test_sneaky.py": "pytest_plugins = ['sneaky']\n"})
+
+
+@pytest.mark.parametrize("collected,passed,failed,expected_ok,expected_kind", [
+    (3, 2, 0, True, ""),
+    (2, 0, 0, False, "failed_tests"),
+    (2, 1, 1, False, "failed_tests"),
+])
+def test_dev_sandbox_layout_marker_stripping_and_skip_semantics(tmp_path, monkeypatch, collected, passed, failed, expected_ok, expected_kind):
+    (tmp_path / "solution.py").write_text("def answer(): return 42\n")
+    (tmp_path / "fixture.json").write_text('{"v": 42}')
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_app.py").write_text("def test_ok(): pass\n")
+    sandbox = DockerSandbox()
+    monkeypatch.setattr(sandbox, "check", lambda: (True, "process double"))
+
+    class CustomProcess(ProcessDouble):
+        def __init__(self, command):
+            super().__init__(command)
+            self.returncode = 1 if failed else 0
+            marker = "SWE_RESULT_" + command[-1] + "="
+            summary = {"exit_code": self.returncode, "collected": collected, "passed": passed, "failed": failed}
+            self.stdout = BytesIO(("pytest output line\n" + marker + json.dumps(summary) + "\n").encode())
+
+    def popen(command, **kwargs):
+        assert "--workdir=/candidate" in command
+        mounts = [command[i + 1] for i, arg in enumerate(command) if arg == "--mount"]
+        assert not any("target=/tests" in m for m in mounts)
+        candidate_mount = next(m for m in mounts if "target=/candidate" in m)
+        candidate = Path(candidate_mount.split("source=", 1)[1].split(",", 1)[0])
+        assert (candidate / "solution.py").exists()
+        assert (candidate / "fixture.json").exists()
+        assert (candidate / "tests" / "test_app.py").exists()
+        return CustomProcess(command)
+
+    monkeypatch.setattr("swe_assistant.sandbox.subprocess.Popen", popen)
+    monkeypatch.setattr("swe_assistant.sandbox.subprocess.run", lambda command, **kw: None)
+    outcome = sandbox.run(tmp_path, timeout=2)
+    assert outcome.ok is expected_ok
+    assert outcome.error_kind == expected_kind
+    assert "SWE_RESULT_" not in outcome.stdout
+    assert outcome.stdout == "pytest output line"

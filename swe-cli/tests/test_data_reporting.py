@@ -86,3 +86,15 @@ def test_reports_preserve_infrastructure_failures_and_mock_exclusion(tmp_path):
     assert "50.0%" in text and "api_error" in text and "unknown" in text
     assert "真实模型 2 条，离线模拟 1 条" in text
     assert output.with_suffix(".csv").exists()
+
+
+def test_recorder_does_not_redact_non_secret_env_substrings(tmp_path, monkeypatch):
+    from swe_assistant.reporting import Recorder
+    monkeypatch.setenv("TOKENIZERS_PARALLELISM", "disabled")
+    monkeypatch.setenv("MAX_TOKENS", "100000")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "real-secret-value-123")
+    rec = Recorder(tmp_path, secret_envs=("DEEPSEEK_API_KEY",))
+    cleaned = rec.clean({"thinking": "disabled", "limit": "100000", "leak": "err: real-secret-value-123"})
+    assert cleaned["thinking"] == "disabled"
+    assert cleaned["limit"] == "100000"
+    assert cleaned["leak"] == "err: [REDACTED]"

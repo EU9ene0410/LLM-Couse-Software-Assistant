@@ -48,3 +48,18 @@ def test_fix_import_skips_credentials_and_preserves_source(tmp_path):
     imported = project_files(tmp_path)
     assert imported == {"solution.py": "x = 1"}
     assert (tmp_path / "solution.py").read_text() == "x = 1"
+
+
+def test_history_message_truncates_chatty_test_output_head_and_tail(tmp_path):
+    import json
+    from swe_assistant.models import ToolResult
+    tools = FileTools(tmp_path, None)
+    noisy_stdout = "HEAD_TRACEBACK\n" + ("x" * 12000) + "\nTAIL_SUMMARY"
+    raw_result = ToolResult("t1", False, stdout=noisy_stdout, stderr="E" * 6000, exit_code=1, collected=2, passed=1)
+    msg = tools.history_message(raw_result)
+    payload = json.loads(msg["content"])
+    assert payload["truncated"] is True
+    assert "HEAD_TRACEBACK" in payload["stdout"] and "TAIL_SUMMARY" in payload["stdout"]
+    assert "中间输出已省略" in payload["stdout"] and len(payload["stdout"]) < 8500
+    assert len(payload["stderr"]) < 4500
+    assert raw_result.stdout == noisy_stdout

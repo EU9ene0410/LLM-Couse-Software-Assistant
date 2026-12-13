@@ -22,6 +22,10 @@ class DeepSeekModel:
 
     def __init__(self, config: AgentConfig):
         self.config = config
+        try:
+            load_credential(config.api_key_env)
+        except (OSError, ValueError):
+            pass
         parsed = urllib.parse.urlsplit(config.base_url)
         if (parsed.scheme != "https" or parsed.netloc != "api.deepseek.com"
                 or parsed.path.rstrip("/") not in {"", "/v1"} or parsed.query or parsed.fragment):
@@ -29,7 +33,10 @@ class DeepSeekModel:
         if config.thinking != "disabled":
             raise ValueError("当前 DeepSeek 适配器仅支持 thinking='disabled'；思考模式工具历史尚未启用")
         self.endpoint = config.base_url.rstrip("/") + "/chat/completions"
-        load_credential(config.api_key_env)
+        try:
+            load_credential(config.api_key_env)
+        except (OSError, ValueError):
+            pass  # Deferred to complete() or doctor() for structured diagnostics.
 
     def _open(self, request, timeout):
         return urllib.request.build_opener(NoRedirect()).open(request, timeout=timeout)
@@ -118,6 +125,10 @@ class ReservedCloudModel:
 
     def __init__(self, config: AgentConfig):
         self.config = config
+        try:
+            load_credential(config.api_key_env)
+        except (OSError, ValueError):
+            pass
 
     def complete(self, messages, tools, *, max_tokens, timeout):
         # TODO 用户提供模型 ID、base_url、凭证环境变量和接口约定后，

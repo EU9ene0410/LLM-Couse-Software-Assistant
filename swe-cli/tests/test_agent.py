@@ -173,3 +173,62 @@ def test_task_deadline_checked_after_model_response(tmp_path, monkeypatch):
             return ModelResponse()
     result, _ = Agent(AgentConfig(provider="mock"), SlowModel(), FakeSandbox(), tmp_path).run(task())
     assert result.status == "limit_reached" and result.calls == 1
+
+
+def test_controller_verification_preserves_chronological_message_order(tmp_path):
+    fail = ToolResult("", False, stdout="assert 0 == 1", exit_code=1, collected=1, error_kind="failed_tests")
+    result, _, model, _ = run(
+        tmp_path,
+        [response(call("w", "write_file", path="tests/test_f.py", content="def test_f(): assert False\n")),
+         response(content="我已经完成了修改"),
+         response(content="仍未调用工具")],
+        FakeSandbox([fail]),
+    )
+    assert result.status == "limit_reached"
+    roles = [m["role"] for m in model.messages[-1]]
+    assert roles == ["system", "user", "assistant", "tool", "assistant", "user"]
+    assert "控制程序开发测试结果：" in model.messages[-1][-1]["content"]
+
+
+def test_intermediate_read_after_failed_test_does_not_duplicate_failure_prompt(tmp_path):
+    fail = ToolResult("", False, stdout="failed", exit_code=1, collected=1, error_kind="failed_tests")
+    ok = ToolResult("", True, stdout="passed", exit_code=0, collected=1, passed=1)
+    result, _, model, _ = run(
+        tmp_path,
+        [response(call("t1", "run_tests")),
+         response(call("r1", "read_file", path="solution.py")),
+         response(call("p1", "apply_patch", path="solution.py", old="return 0", new="return 1"), call("t2", "run_tests")),
+         response(content="修复完成")],
+        FakeSandbox([fail, ok]),
+    )
+    assert result.status == "completed"
+    failure_prompts = [m for m in model.messages[2] if m["role"] == "user" and "开发测试失败" in m["content"]]
+    assert len(failure_prompts) == 1
+
+
+def test_cjk_heavy_context_uses_character_aware_token_bound(tmp_path):
+    cjk_doc = "中文需求说明" * 2000  # 12000 chars = 36000 UTF-8 bytes, but <= ~15000 tokens
+    cjk_task = Task("unit/cjk", "generate", cjk_doc)
+    model = CaptureModel([
+        response(call("w1", "write_file", path="solution.py", content="def f(): return 1\n"),
+                 call("w2", "write_file", path="tests/test_f.py", content="def test_f(): pass\n"),
+                 call("t1", "run_tests")),
+        response(content="完成"),
+    ])
+    result, _ = Agent(AgentConfig(provider="mock", max_input_tokens=20000), model, FakeSandbox(), tmp_path).run(cjk_task)
+    assert result.status == "completed"
+
+
+def test_baseline_parses_fenced_json_with_prose_and_classifies_bad_output(tmp_path):
+    wrapped = '下面是生成结果：\r\n```\r\n{"files": {"solution.py": "def f(): return 1\\n", "tests/test_f.py": "def test_f(): assert True\\n"}}\r\n```\r\n请查收。'
+    ok_model = CaptureModel([{"content": wrapped}])
+    ok_result, _ = Agent(AgentConfig(provider="mock"), ok_model, FakeSandbox(), tmp_path / "ok").run(task(), "baseline")
+    assert ok_result.status == "completed"
+
+    bad_model = CaptureModel([{"content": "这不是 JSON 输出"}])
+    bad_result, _ = Agent(AgentConfig(provider="mock"), bad_model, FakeSandbox(), tmp_path / "bad").run(task(), "baseline")
+    assert bad_result.status == "invalid_output"
+
+    tool_model = CaptureModel([response(call("l", "list_files"))])
+    tool_result, _ = Agent(AgentConfig(provider="mock"), tool_model, FakeSandbox(), tmp_path / "tool").run(task(), "baseline")
+    assert tool_result.status == "invalid_output"
