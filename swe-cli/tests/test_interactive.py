@@ -100,15 +100,31 @@ def test_keyboard_interrupt_during_agent_keeps_logs_and_exits(tmp_path, monkeypa
     assert "运行记录已保留" in result.output
 
 
-def test_reserved_api_saves_each_task_and_session_continues(tmp_path):
+def test_reserved_api_saves_each_task_and_session_continues(tmp_path, monkeypatch):
+    from swe_assistant.models import AgentConfig
+    from swe_assistant.providers import ReservedCloudModel
     config = tmp_path / "reserved.toml"
     config.write_text('provider = "qwen"\n')
+    monkeypatch.setattr("swe_assistant.cli.create_model", lambda settings, script=None: ReservedCloudModel(settings))
+    monkeypatch.setattr("swe_assistant.interactive.create_model", lambda settings, script=None: ReservedCloudModel(settings))
     result = runner.invoke(app, ["interactive", "--config", str(config), "--runs-dir", str(tmp_path)], input="1\n实现加法\n/end\n1\n实现减法\n/end\n0\n")
     rows = [json.loads(path.read_text()) for path in tmp_path.rglob("result.json")]
     assert result.exit_code == 0 and len(rows) == 2
     assert all(row["status"] == "api_error" and row["model_backend"] == "reserved" for row in rows)
     assert len({row["run_id"] for row in rows}) == 2
     assert "API 尚未接入" in result.output and result.output.count("任务状态：api_error") == 2
+
+
+def test_qwen_live_missing_key_saves_each_task_and_session_continues(tmp_path, monkeypatch):
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    config = tmp_path / "qwen.toml"
+    config.write_text('provider = "qwen"\n')
+    result = runner.invoke(app, ["interactive", "--config", str(config), "--runs-dir", str(tmp_path)], input="1\n实现加法\n/end\n0\n")
+    rows = [json.loads(path.read_text()) for path in tmp_path.rglob("result.json")]
+    assert result.exit_code == 0 and len(rows) == 1
+    assert rows[0]["status"] == "api_error" and rows[0]["model_backend"] == "live"
+    assert rows[0]["provider"] == "qwen" and rows[0]["model"] == "qwen3-coder-plus"
+    assert "模型：qwen/qwen3-coder-plus" in result.output
 
 
 def test_unavailable_docker_in_mock_mode_is_recoverable(tmp_path, monkeypatch):

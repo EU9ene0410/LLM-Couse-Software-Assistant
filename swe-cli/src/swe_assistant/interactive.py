@@ -88,7 +88,8 @@ def prompt_for_credential(settings):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
-            key = getpass.getpass("DeepSeek API Key（隐藏输入）: ").strip()
+            label = "DeepSeek" if settings.provider == "deepseek" else "Qwen (DashScope)" if settings.provider == "qwen" else settings.provider
+            key = getpass.getpass(f"{label} API Key（{settings.api_key_env}，隐藏输入）: ").strip()
     except getpass.GetPassWarning:
         typer.echo(f"当前终端无法隐藏输入，请改用 {settings.api_key_env} 环境变量。")
         return

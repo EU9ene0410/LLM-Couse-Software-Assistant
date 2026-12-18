@@ -1,7 +1,8 @@
-"""DeepSeek official HTTPS adapter; Qwen remains reserved. No implicit retries."""
+"""Official HTTPS adapters for DeepSeek and Qwen (DashScope OpenAI-compatible). No implicit retries."""
 import json
 import math
 from pathlib import Path
+import re
 import ssl
 import urllib.error
 import urllib.parse
@@ -10,29 +11,27 @@ import urllib.request
 from .models import AgentConfig, ModelError, ModelResponse, ToolCall
 from .credentials import load_credential
 
+QWEN_OFFICIAL_HOSTS = {
+    "dashscope.aliyuncs.com",
+    "dashscope-intl.aliyuncs.com",
+    "dashscope-us.aliyuncs.com",
+}
+QWEN_MAAS_HOST_RE = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)*\.maas\.aliyuncs\.com$")
+
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None  # Never forward the Authorization header to another endpoint.
 
 
-class DeepSeekModel:
+class OpenAICompatibleModel:
     ready = True
     backend_kind = "live"
+    provider_label = "Cloud"
 
-    def __init__(self, config: AgentConfig):
+    def __init__(self, config: AgentConfig, endpoint: str):
         self.config = config
-        try:
-            load_credential(config.api_key_env)
-        except (OSError, ValueError):
-            pass
-        parsed = urllib.parse.urlsplit(config.base_url)
-        if (parsed.scheme != "https" or parsed.netloc != "api.deepseek.com"
-                or parsed.path.rstrip("/") not in {"", "/v1"} or parsed.query or parsed.fragment):
-            raise ValueError("DeepSeek 适配器使用官方 HTTPS 地址 https://api.deepseek.com（可带 /v1）")
-        if config.thinking != "disabled":
-            raise ValueError("当前 DeepSeek 适配器仅支持 thinking='disabled'；思考模式工具历史尚未启用")
-        self.endpoint = config.base_url.rstrip("/") + "/chat/completions"
+        self.endpoint = endpoint
         try:
             load_credential(config.api_key_env)
         except (OSError, ValueError):
@@ -40,6 +39,9 @@ class DeepSeekModel:
 
     def _open(self, request, timeout):
         return urllib.request.build_opener(NoRedirect()).open(request, timeout=timeout)
+
+    def _extra_body(self) -> dict:
+        return {}
 
     def complete(self, messages, tools, *, max_tokens, timeout):
         try:
@@ -54,17 +56,22 @@ class DeepSeekModel:
             raise ModelError("输出 Token 上限或请求超时无效。", request_sent=False)
         body = {"model": self.config.model, "messages": messages, "stream": False,
                 "max_tokens": max_tokens, "temperature": self.config.temperature,
-                "thinking": {"type": "disabled"}}
+                **self._extra_body()}
         if tools:
             body["tools"] = tools
-        request = urllib.request.Request(self.endpoint, data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                                         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+        request = urllib.request.Request(
+            self.endpoint,
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        label = self.provider_label
         try:
             with self._open(request, timeout) as response:
                 content = response.read(2_000_001)
             if len(content) > 2_000_000:
-                raise ModelError("DeepSeek 响应超过 2 MB，已拒绝处理。", request_sent=True)
-            return self._parse(content)
+                raise ModelError(f"{label} 响应超过 2 MB，已拒绝处理。", request_sent=True)
+            return self._parse(content, label=label)
         except urllib.error.HTTPError as exc:
             status = exc.code
             exc.close()
@@ -72,16 +79,16 @@ class DeepSeekModel:
                                   402: "账户余额不足", 403: "账户或模型访问被拒绝", 404: "模型或接口不存在",
                                   422: "模型参数无效", 429: "请求限流", 500: "服务端故障", 503: "服务繁忙"}
             detail = messages_by_status.get(status, "API 请求失败")
-            raise ModelError(f"DeepSeek HTTP {status}：{detail}。", retryable=status in {408, 429, 500, 502, 503, 504}, request_sent=True) from None
+            raise ModelError(f"{label} HTTP {status}：{detail}。", retryable=status in {408, 429, 500, 502, 503, 504}, request_sent=True) from None
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, ssl.SSLCertVerificationError):
                 raise ModelError("HTTPS 证书验证失败，请检查本机 CA 证书；未关闭 TLS 验证。", request_sent=False) from None
-            raise ModelError("DeepSeek 网络连接失败或超时，请检查网络。", retryable=True) from None
+            raise ModelError(f"{label} 网络连接失败或超时，请检查网络。", retryable=True) from None
         except (TimeoutError, ConnectionError, OSError):
-            raise ModelError("DeepSeek 网络连接中断或请求超时；该请求可能已经产生费用。", retryable=True) from None
+            raise ModelError(f"{label} 网络连接中断或请求超时；该请求可能已经产生费用。", retryable=True) from None
 
     @staticmethod
-    def _parse(content):
+    def _parse(content, *, label="DeepSeek"):
         try:
             data = json.loads(content)
             choice = data["choices"][0]
@@ -98,7 +105,10 @@ class DeepSeekModel:
             if finish != "length":
                 for item in message.get("tool_calls") or []:
                     function = item["function"]
-                    arguments = json.loads(function["arguments"])
+                    raw_args = function["arguments"]
+                    if not isinstance(raw_args, str):
+                        raise ValueError("工具参数原文必须为字符串")
+                    arguments = {} if not raw_args.strip() else json.loads(raw_args)
                     if item.get("type", "function") != "function" or not isinstance(arguments, dict):
                         raise ValueError("工具参数必须为 JSON 对象")
                     if not all(isinstance(value, str) and value for value in (item["id"], function["name"])):
@@ -116,7 +126,44 @@ class DeepSeekModel:
             return ModelResponse(text, calls, *values, finish_reason=finish,
                                  response_model=str(data.get("model", "")), request_id=str(data.get("id", "")))
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
-            raise ModelError("DeepSeek 响应格式或工具参数无效；未执行响应中的工具。", request_sent=True) from None
+            raise ModelError(f"{label} 响应格式或工具参数无效；未执行响应中的工具。", request_sent=True) from None
+
+
+class DeepSeekModel(OpenAICompatibleModel):
+    provider_label = "DeepSeek"
+
+    def __init__(self, config: AgentConfig):
+        parsed = urllib.parse.urlsplit(config.base_url)
+        if (parsed.scheme != "https" or parsed.netloc != "api.deepseek.com"
+                or parsed.path.rstrip("/") not in {"", "/v1"} or parsed.query or parsed.fragment):
+            raise ValueError("DeepSeek 适配器使用官方 HTTPS 地址 https://api.deepseek.com（可带 /v1）")
+        if config.thinking != "disabled":
+            raise ValueError("当前 DeepSeek 适配器仅支持 thinking='disabled'；思考模式工具历史尚未启用")
+        super().__init__(config, config.base_url.rstrip("/") + "/chat/completions")
+
+    def _extra_body(self) -> dict:
+        return {"thinking": {"type": "disabled"}}
+
+
+class QwenModel(OpenAICompatibleModel):
+    provider_label = "Qwen"
+
+    def __init__(self, config: AgentConfig):
+        parsed = urllib.parse.urlsplit(config.base_url)
+        host = parsed.hostname or ""
+        valid_host = host in QWEN_OFFICIAL_HOSTS or bool(QWEN_MAAS_HOST_RE.fullmatch(host))
+        if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.port is not None
+                or not valid_host or parsed.path.rstrip("/") != "/compatible-mode/v1"
+                or parsed.query or parsed.fragment):
+            raise ValueError(
+                "Qwen 适配器仅支持阿里云百炼官方 HTTPS OpenAI 兼容地址 "
+                "https://dashscope.aliyuncs.com/compatible-mode/v1（或国际站/专属 MaaS 兼容端点）"
+            )
+        if not config.model.strip() or config.model == "USER_TO_CONFIRM_QWEN_CODER":
+            raise ValueError("请在配置中指定有效的 Qwen 代码模型名称，例如 qwen3-coder-plus")
+        if config.thinking != "disabled":
+            raise ValueError("当前 Qwen 同步适配器仅支持 thinking='disabled'")
+        super().__init__(config, config.base_url.rstrip("/") + "/chat/completions")
 
 
 class ReservedCloudModel:
@@ -178,4 +225,6 @@ def create_model(config: AgentConfig, script: Path | None = None):
         raise ValueError("真实 provider 不允许使用 --script")
     if config.provider == "deepseek":
         return DeepSeekModel(config)
+    if config.provider == "qwen":
+        return QwenModel(config)
     return ReservedCloudModel(config)

@@ -10,7 +10,7 @@ from swe_assistant.agent import Agent
 from swe_assistant.cli import app
 from swe_assistant.costs import estimate_cny
 from swe_assistant.models import AgentConfig, ModelError, ModelResponse, Task, ToolCall, ToolResult
-from swe_assistant.providers import DeepSeekModel, NoRedirect
+from swe_assistant.providers import DeepSeekModel, NoRedirect, QwenModel, create_model
 
 
 def payload(**message):
@@ -171,3 +171,65 @@ def test_credential_prompt_is_hidden_and_not_written(monkeypatch, capsys):
     prompt_for_credential(AgentConfig())
     assert os.environ["DEEPSEEK_API_KEY"] == "unit-test-hidden-key"
     assert "unit-test-hidden-key" not in capsys.readouterr().out
+
+
+def test_qwen_coder_config_endpoint_validation_and_empty_tool_args(monkeypatch):
+    from swe_assistant.cli import ASSETS
+    from swe_assistant.config import load_config
+
+    cfg = load_config(ASSETS / "configs/qwen-coder.toml")
+    assert cfg.provider == "qwen" and cfg.model == "qwen3-coder-plus"
+    assert cfg.api_key_env == "DASHSCOPE_API_KEY"
+    model = create_model(cfg)
+    assert isinstance(model, QwenModel) and model.ready is True and model.backend_kind == "live"
+
+    for valid_url in (
+        "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    ):
+        m = QwenModel(AgentConfig(provider="qwen", model="qwen3-coder-plus", base_url=valid_url, api_key_env="DASHSCOPE_API_KEY"))
+        assert m.endpoint == valid_url + "/chat/completions"
+
+    for bad_url in (
+        "http://dashscope.aliyuncs.com/compatible-mode/v1",
+        "https://api.deepseek.com",
+        "https://dashscope.aliyuncs.com/v1",
+        "https://dashscope.aliyuncs.com/compatible-mode/v1?token=x",
+        "https://user@dashscope.aliyuncs.com/compatible-mode/v1",
+    ):
+        with pytest.raises(ValueError):
+            QwenModel(AgentConfig(provider="qwen", model="qwen3-coder-plus", base_url=bad_url, api_key_env="DASHSCOPE_API_KEY"))
+
+    with pytest.raises(ValueError, match="模型名称"):
+        QwenModel(AgentConfig(provider="qwen", model="USER_TO_CONFIRM_QWEN_CODER",
+                              base_url="https://dashscope.aliyuncs.com/compatible-mode/v1", api_key_env="DASHSCOPE_API_KEY"))
+
+    requests = []
+    qwen_payload = {
+        "id": "chatcmpl-qwen",
+        "model": "qwen3-coder-plus",
+        "choices": [{
+            "finish_reason": "tool_calls",
+            "message": {
+                "content": "",
+                "tool_calls": [{"id": "call_q1", "type": "function", "function": {"name": "run_tests", "arguments": ""}}],
+            },
+        }],
+        "usage": {"prompt_tokens": 200, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 100}},
+    }
+
+    def opened(self, request, timeout):
+        requests.append((request, timeout))
+        return BytesIO(json.dumps(qwen_payload).encode())
+
+    monkeypatch.setattr(QwenModel, "_open", opened)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "qwen-unit-test-key")
+    resp = model.complete([{"role": "user", "content": "test"}], [{"type": "function", "function": {"name": "run_tests"}}], max_tokens=256, timeout=15)
+    sent_req, sent_timeout = requests[0]
+    sent_body = json.loads(sent_req.data)
+    assert sent_req.full_url == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    assert "thinking" not in sent_body and sent_body["model"] == "qwen3-coder-plus" and sent_timeout == 15
+    assert resp.tool_calls == [ToolCall("call_q1", "run_tests", {})]
+    assert (resp.input_tokens, resp.output_tokens, resp.cached_tokens) == (200, 20, 100)
+    assert estimate_cny(cfg, resp.input_tokens, resp.output_tokens, resp.cached_tokens) == pytest.approx((100 * 6.0 + 100 * 0.6 + 20 * 24.0) / 1_000_000)

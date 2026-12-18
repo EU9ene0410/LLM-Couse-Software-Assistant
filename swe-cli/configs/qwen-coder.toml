@@ -1,9 +1,24 @@
-# 代码专用模型的适配位置；未接入、未产生真实评估成绩。
+# 阿里云百炼（DashScope）OpenAI 兼容接口。Key 仅从 DASHSCOPE_API_KEY、虚拟环境密钥库或交互隐藏输入读取，不写入此文件。
 provider = "qwen"
-model = "USER_TO_CONFIRM_QWEN_CODER"
-base_url = ""
+model = "qwen3-coder-plus"
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 api_key_env = "DASHSCOPE_API_KEY"
+thinking = "disabled"
+temperature = 0.0
+max_output_tokens = 4096
 max_calls = 10
 max_repairs = 3
-max_output_tokens = 4096
+max_tool_calls = 80
+test_timeout = 30.0
+task_timeout = 600.0
+request_timeout = 60.0
+max_retries = 2
+max_input_tokens = 64000
+max_total_output_tokens = 32768
 docker_image = "swe-assistant-sandbox:local"
+# 单任务人民币预算；按阿里云百炼 qwen3-coder-plus（<=128K 上下文阶梯原价上界）保守设置，实际低阶梯或折扣账单可能更低。
+budget_cny = 0.50
+input_cny_per_million = 6.0
+cached_input_cny_per_million = 0.6
+output_cny_per_million = 24.0
+price_date = "2026-12-13"

@@ -1,6 +1,7 @@
 """Only Docker executes candidate code. There is no host execution fallback."""
 from pathlib import Path, PurePosixPath
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -40,6 +41,20 @@ sys.exit(int(code))
 '''
 
 
+def _staging_root() -> Path:
+    explicit = os.environ.get("SWE_SANDBOX_TMPDIR", "").strip()
+    if explicit:
+        base = Path(explicit).expanduser().resolve()
+    else:
+        repo_root = Path(__file__).resolve().parents[2]
+        if (repo_root / "pyproject.toml").is_file():
+            base = repo_root / "runs"
+        else:
+            base = Path.home() / ".cache" / "swe-assistant-sandbox"
+    base.mkdir(parents=True, mode=0o755, exist_ok=True)
+    return base
+
+
 class DockerSandbox:
     def __init__(self, image="swe-assistant-sandbox:local"):
         self.image = image
@@ -74,8 +89,10 @@ class DockerSandbox:
             return ToolResult("", False, stderr="沙箱检查超时", timed_out=True, error_kind="timeout")
         name, nonce = "swe-" + uuid.uuid4().hex, uuid.uuid4().hex
         try:
-            with tempfile.TemporaryDirectory(prefix="swe-sandbox-") as temporary:
+            staging_base = _staging_root()
+            with tempfile.TemporaryDirectory(prefix=".swe-sandbox-", dir=staging_base) as temporary:
                 root = Path(temporary)
+                root.chmod(0o755)
                 candidate, tests, harness = [root / p for p in ("candidate", "tests", "harness")]
                 for p in (candidate, tests, harness):
                     p.mkdir(mode=0o755)

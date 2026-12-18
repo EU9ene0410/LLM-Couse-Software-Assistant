@@ -3,7 +3,7 @@ import os
 import pytest
 
 from swe_assistant.models import ModelError
-from swe_assistant.providers import DeepSeekModel
+from swe_assistant.providers import OpenAICompatibleModel
 from swe_assistant import credentials
 
 
@@ -24,4 +24,4 @@ def block_paid_requests(monkeypatch, request):
         return
     def blocked(*args, **kwargs):
         raise ModelError("离线测试禁止真实网络调用", request_sent=False)
-    monkeypatch.setattr(DeepSeekModel, "_open", blocked)
+    monkeypatch.setattr(OpenAICompatibleModel, "_open", blocked)
