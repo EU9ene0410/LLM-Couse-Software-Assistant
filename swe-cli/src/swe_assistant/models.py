@@ -159,6 +159,8 @@ class RunResult:
     calls: int = 0
     retries: int = 0
     repairs: int = 0
+    reflections: int = 0
+    stagnations: int = 0
     tool_calls: int = 0
     test_runs: int = 0
     input_tokens: int | None = None

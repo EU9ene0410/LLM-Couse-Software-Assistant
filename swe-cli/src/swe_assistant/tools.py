@@ -4,6 +4,7 @@ from pathlib import Path, PurePosixPath
 import ast
 import json
 import os
+import re
 import time
 
 from .models import ToolCall, ToolResult
@@ -116,9 +117,11 @@ def schema(name, description, properties):
 
 TOOL_SCHEMAS = [
     schema("list_files", "列出任务工作区文件", {}),
+    schema("search_files", "在工作区内检索关键词、正则表达式或 Python 函数/类符号定义", {"query": {"type": "string"}}),
     schema("read_file", "读取任务文件", {"path": {"type": "string"}}),
     schema("write_file", "写入代码或开发测试；测试使用 tests/test_*.py", {"path": {"type": "string"}, "content": {"type": "string"}}),
     schema("apply_patch", "精确替换唯一匹配的文本，old 必须非空", {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}}),
+    schema("check_syntax", "使用 AST 静态预检 Python 语法（path 传具体 .py 路径，或传 '*' 检查全部 Python 文件）", {"path": {"type": "string"}}),
     schema("run_tests", "在无网络 Docker 沙箱内运行开发测试", {}),
 ]
 
@@ -145,13 +148,75 @@ class FileTools:
         import hashlib
         return hashlib.sha256(json.dumps(file_map(self.root), sort_keys=True).encode()).hexdigest()
 
+    def _search_files(self, query: str) -> str:
+        if not isinstance(query, str) or not query.strip() or len(query) > 500:
+            raise ValueError("query 必须为 1～500 字符的非空检索词")
+        needle = query.strip()
+        files = file_map(self.root)
+        try:
+            pattern = re.compile(needle)
+        except re.error:
+            pattern = re.compile(re.escape(needle), re.IGNORECASE)
+        lower_needle = needle.lower()
+        hits = []
+        for rel, content in files.items():
+            if rel.endswith(".py"):
+                try:
+                    tree = ast.parse(content, filename=rel)
+                    for node in ast.walk(tree):
+                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                            if lower_needle in node.name.lower() or pattern.search(node.name):
+                                kind = "class" if isinstance(node, ast.ClassDef) else "def"
+                                hits.append(f"[符号] {rel}:{node.lineno}: {kind} {node.name}")
+                except SyntaxError:
+                    pass
+            for idx, line in enumerate(content.splitlines(), start=1):
+                if pattern.search(line) or lower_needle in line.lower():
+                    preview = line.strip()
+                    if len(preview) > 180:
+                        preview = preview[:180] + "..."
+                    hits.append(f"{rel}:{idx}: {preview}")
+                    if len(hits) >= 80:
+                        break
+            if len(hits) >= 80:
+                break
+        return "\n".join(hits) if hits else "未找到匹配项"
+
+    def _check_syntax(self, target_arg: str) -> tuple[bool, str]:
+        if not isinstance(target_arg, str) or not target_arg.strip():
+            raise ValueError("path 必须为非空 .py 相对路径或 '*'")
+        spec = target_arg.strip()
+        if spec == "*":
+            files = {k: v for k, v in file_map(self.root).items() if k.endswith(".py")}
+            if not files:
+                return False, "工作区尚无 Python 文件"
+        else:
+            path = safe_path(self.root, spec)
+            if path.suffix != ".py":
+                raise ValueError("check_syntax 仅支持 .py 文件或 '*'")
+            if not path.is_file():
+                raise ValueError(f"文件不存在: {spec}")
+            files = {spec: path.read_text(encoding="utf-8")}
+        errors = []
+        for rel, source in sorted(files.items()):
+            try:
+                tree = ast.parse(source, filename=rel)
+                if any(isinstance(node, ast.Name) and node.id == "pytest_plugins" for node in ast.walk(tree)):
+                    errors.append(f"{rel}: 拒绝额外 pytest 插件声明 pytest_plugins")
+            except SyntaxError as exc:
+                errors.append(f"{rel}:{exc.lineno or 0}:{exc.offset or 0}: SyntaxError: {exc.msg}")
+        if errors:
+            return False, "\n".join(errors)
+        return True, f"语法预检通过（共 {len(files)} 个 Python 文件）"
+
     def execute(self, call: ToolCall, timeout: float) -> ToolResult:
         started = time.monotonic()
         try:
             if not isinstance(call.id, str) or not call.id or not isinstance(call.arguments, dict):
                 raise ValueError("调用 ID 或参数格式无效")
-            expected = {"list_files": set(), "read_file": {"path"}, "write_file": {"path", "content"},
-                        "apply_patch": {"path", "old", "new"}, "run_tests": set()}
+            expected = {"list_files": set(), "search_files": {"query"}, "read_file": {"path"},
+                        "write_file": {"path", "content"}, "apply_patch": {"path", "old", "new"},
+                        "check_syntax": {"path"}, "run_tests": set()}
             if call.name not in expected:
                 raise ValueError(f"未知工具: {call.name}")
             if set(call.arguments) != expected[call.name]:
@@ -159,6 +224,8 @@ class FileTools:
             args = call.arguments
             if call.name == "list_files":
                 output = "\n".join(file_map(self.root))
+            elif call.name == "search_files":
+                output = self._search_files(args["query"])
             elif call.name == "read_file":
                 path = safe_path(self.root, args["path"])
                 if path.stat().st_size > MAX_FILE_BYTES:
@@ -177,6 +244,10 @@ class FileTools:
                     raise ValueError(f"old 需要恰好匹配一次，实际 {count} 次")
                 self.write(args["path"], text.replace(args["old"], args["new"], 1))
                 output = f"已修改 {args['path']}"
+            elif call.name == "check_syntax":
+                ok, detail = self._check_syntax(args["path"])
+                return ToolResult(call.id, ok, stdout=detail if ok else "", stderr="" if ok else detail,
+                                  error_kind="" if ok else "syntax_error", duration=time.monotonic() - started)
             else:
                 result = self.sandbox.run(self.root, timeout=timeout)
                 result.call_id = call.id

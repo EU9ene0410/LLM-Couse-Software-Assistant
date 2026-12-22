@@ -232,3 +232,36 @@ def test_baseline_parses_fenced_json_with_prose_and_classifies_bad_output(tmp_pa
     tool_model = CaptureModel([response(call("l", "list_files"))])
     tool_result, _ = Agent(AgentConfig(provider="mock"), tool_model, FakeSandbox(), tmp_path / "tool").run(task(), "baseline")
     assert tool_result.status == "invalid_output"
+
+
+def test_structured_reflection_and_stagnation_detection(tmp_path):
+    same_fail = ToolResult("", False, stdout="FAILED tests/test_f.py::test_f\nE   AssertionError: assert 0 == 1",
+                           exit_code=1, collected=1, passed=0, error_kind="failed_tests")
+    ok = ToolResult("", True, stdout="1 passed", exit_code=0, collected=1, passed=1)
+    result, directory, model, _ = run(
+        tmp_path,
+        [
+            response(call("w0", "write_file", path="tests/test_f.py", content="def test_f(): assert False\n"), call("t1", "run_tests")),
+            response(
+                call("t2", "run_tests"),
+                content="[现象] test_f 断言 0 == 1 失败\n[根因] solution.py 返回了常量 0\n[假设] 修改返回值为 1 并重测",
+            ),
+            response(
+                call("p1", "apply_patch", path="solution.py", old="return 0", new="return 1"),
+                call("c1", "check_syntax", path="*"),
+                call("t3", "run_tests"),
+                content="[现象] 之前未实际应用补丁\n[根因] 文件未修改\n[假设] 应用补丁后语法预检并测试",
+            ),
+            response(content="已完成修复"),
+        ],
+        FakeSandbox([same_fail, same_fail, ok]),
+    )
+    assert result.status == "completed"
+    assert result.reflections == 2 and result.stagnations == 1
+    events = [json.loads(line) for line in (directory / "events.jsonl").read_text().splitlines()]
+    reflections = [e for e in events if e["event"] == "reflection"]
+    stagnations = [e for e in events if e["event"] == "stagnation_detected"]
+    assert len(reflections) == 2 and reflections[0]["structured"] is True
+    assert reflections[0]["root_cause"] == "solution.py 返回了常量 0"
+    assert len(stagnations) == 1 and stagnations[0]["unchanged_files"] is True
+    assert any("检测到停滞" in m["content"] for m in model.messages[2] if m["role"] == "user")

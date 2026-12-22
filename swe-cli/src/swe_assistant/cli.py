@@ -13,7 +13,7 @@ import typer
 from .agent import Agent
 from .config import load_config
 from .credentials import load_credential, save_credential, delete_credential
-from .datasets import prepare_data, load_manifest
+from .datasets import prepare_data, load_manifest, load_development_tasks
 from .evaluator import evaluate as evaluate_batch, validate_data as validate_dataset
 from .models import Task, ModelError
 from .costs import estimate_cny
@@ -22,6 +22,7 @@ from .providers import create_model
 from .reporting import build_report
 from .sandbox import DockerSandbox
 from .tools import project_files
+from .viewer import export_dashboard, serve_dashboard
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 ASSETS = SOURCE_ROOT if (SOURCE_ROOT / "pyproject.toml").exists() else Path(sys.prefix) / "share/swe-assistant"
@@ -168,10 +169,11 @@ def fix(project: Path = typer.Option(..., exists=True, file_okay=False),
 
 @app.command("prepare-data")
 def prepare_data_command(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json"),
-                         source_file: Path | None = typer.Option(None, help="可选：已下载的官方 HumanEval.jsonl.gz")):
-    """固定种子准备 20 道 HumanEval 和 10 道自定义 Bug；不运行题目代码。"""
-    data, created = prepare_data(manifest, source_file)
-    typer.echo(f"{'已生成' if created else '已验证并保留现有'}清单：{manifest}\n任务数：{len(data['tasks'])}；seed={data['seed']}")
+                         source_file: Path | None = typer.Option(None, help="可选：已下载的官方 HumanEval.jsonl.gz"),
+                         suite: str = typer.Option("standard", help="standard（20+10）/ multifile（4 跨模块包）/ extended（全部 34 题）")):
+    """固定种子准备评测清单；不运行题目代码。"""
+    data, created = prepare_data(manifest, source_file, suite=suite)
+    typer.echo(f"{'已生成' if created else '已验证并保留现有'}清单：{manifest}\n套件：{data.get('suite', suite)}；任务数：{len(data['tasks'])}；seed={data['seed']}")
     typer.echo("参考实现及初始 Bug 的 Docker 验证尚需 validate-data；隐藏数据不进入 Agent 工作区。")
 
 
@@ -209,15 +211,59 @@ def evaluate(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json", exi
     typer.echo(f"批次记录：{directory}")
 
 
+@app.command("run-dev")
+def run_dev_command(tasks_file: Path = typer.Option(ASSETS / "data/development_tasks.json", exists=True, dir_okay=False, help="独立开发集 JSON"),
+                    config: Path = typer.Option(ASSETS / "configs/deepseek.toml"),
+                    runs_dir: Path = typer.Option(ROOT / "runs/dev"),
+                    script: Path | None = typer.Option(None, help="仅 mock：离线响应 JSON"),
+                    mode: str = typer.Option("agent", help="agent 或 baseline"),
+                    limit: int = typer.Option(0, help="可选：仅运行前 N 道开发任务（0 表示全部）")):
+    """运行独立开发集（development_tasks.json）用于调参与费用校准，不触碰正式评测清单。"""
+    tasks = load_development_tasks(tasks_file)
+    if limit < 0:
+        raise ValueError("--limit 不能为负数")
+    if limit > 0:
+        tasks = tasks[:limit]
+    completed = 0
+    for task in tasks:
+        result, _ = run_task(task, config, runs_dir, script, mode)
+        if result.status == "interrupted":
+            raise typer.Exit(130)
+        completed += result.status == "completed"
+    typer.echo(f"开发集运行结束：完成 {completed}/{len(tasks)}（记录目录：{runs_dir}）")
+    raise typer.Exit(0 if completed == len(tasks) else 1)
+
+
 @app.command()
 def report(runs_dir: Path = typer.Option(ROOT / "runs"),
-           output: Path = typer.Option(ROOT / "reports/evaluation.md")):
+           output: Path = typer.Option(ROOT / "reports/evaluation.md"),
+           batches_only: bool = typer.Option(False, "--batches-only", help="仅汇总正式 evaluate 批次记录，排除单次交互/冒烟运行"),
+           batch_id: list[str] | None = typer.Option(None, "--batch-id", help="仅汇总指定 batch_id（可多次传入）")):
     """从既有 JSON 记录重算 Markdown、JSON、CSV；不调用模型。"""
-    count, errors = build_report(runs_dir, output)
+    count, errors = build_report(runs_dir, output, batches_only=batches_only, batch_ids=batch_id)
     typer.echo(f"已汇总 {count} 条记录：{output}")
     if errors:
         typer.echo(f"有 {len(errors)} 条无法读取的记录，已在报告列出。", err=True)
         raise typer.Exit(1)
+
+
+@app.command()
+def view(runs_dir: Path = typer.Option(ROOT / "runs"),
+         export: Path | None = typer.Option(None, "--export", help="导出独立单文件 HTML 轨迹面板并退出"),
+         host: str = typer.Option("127.0.0.1", help="仅允许本机回环地址"),
+         port: int = typer.Option(8765, help="本地 HTTP 端口"),
+         batches_only: bool = typer.Option(False, "--batches-only", help="仅展示正式批次记录"),
+         batch_id: list[str] | None = typer.Option(None, "--batch-id", help="仅展示指定 batch_id")):
+    """零依赖可视化实验与结构化反思轨迹（支持导出静态 HTML 或启动本机只读服务）。"""
+    if export is not None:
+        target = export_dashboard(runs_dir, export, batches_only=batches_only, batch_ids=batch_id)
+        typer.echo(f"已导出轨迹可视化面板：{target}")
+        return
+    typer.echo(f"轨迹可视化服务已启动：http://{host}:{port} （按 Ctrl+C 停止）")
+    try:
+        serve_dashboard(runs_dir, host=host, port=port, batches_only=batches_only, batch_ids=batch_id)
+    except KeyboardInterrupt:
+        typer.echo("\n可视化服务已停止。")
 
 
 @app.command()

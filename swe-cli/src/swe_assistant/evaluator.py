@@ -5,8 +5,9 @@ import tempfile
 import uuid
 
 from .agent import Agent
-from .datasets import hidden_tests, load_manifest, manifest_file, public_task, sha256, write_json
+from .datasets import hidden_tests, load_manifest, public_task, reference_files, sha256, write_json
 from .reporting import Recorder, now
+from .tools import is_test, safe_path
 
 
 def independent_evaluation(result, directory, sandbox, tests, timeout):
@@ -25,6 +26,15 @@ def independent_evaluation(result, directory, sandbox, tests, timeout):
     recorder.result(result)
 
 
+def _populate_workspace(workspace: Path, files: dict[str, str]):
+    for rel, content in files.items():
+        if is_test(rel):
+            continue
+        target = safe_path(workspace, rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+
 def validate_data(manifest: Path, sandbox, timeout=30.0, progress=None):
     data = load_manifest(manifest)
     ok, reason = sandbox.check()
@@ -34,17 +44,19 @@ def validate_data(manifest: Path, sandbox, timeout=30.0, progress=None):
     for row in data["tasks"]:
         if progress:
             progress(f"验证参考实现和初始 Bug：{row['id']}")
-        with tempfile.TemporaryDirectory(prefix="swe-reference-") as tmp:
-            workspace = Path(tmp)
-            reference = manifest_file(manifest, row["reference"]).read_text(encoding="utf-8")
-            (workspace / "solution.py").write_text(reference, encoding="utf-8")
-            correct = sandbox.run(workspace, timeout=timeout, hidden_tests=hidden_tests(manifest, row))
-            buggy = None
-            if row["kind"] == "fix":
-                (workspace / "solution.py").write_text(public_task(manifest, row).initial_files["solution.py"], encoding="utf-8")
-                buggy = sandbox.run(workspace, timeout=timeout, hidden_tests=hidden_tests(manifest, row))
-            valid = correct.ok and correct.collected > 0 and (buggy is None or (not buggy.ok and buggy.error_kind == "failed_tests" and buggy.collected > 0))
-            results.append({"id": row["id"], "valid": valid, "reference": asdict(correct), "buggy": asdict(buggy) if buggy else None})
+        hidden = hidden_tests(manifest, row)
+        with tempfile.TemporaryDirectory(prefix="swe-reference-") as tmp_ref:
+            ref_ws = Path(tmp_ref)
+            _populate_workspace(ref_ws, reference_files(manifest, row))
+            correct = sandbox.run(ref_ws, timeout=timeout, hidden_tests=hidden)
+        buggy = None
+        if row["kind"] == "fix":
+            with tempfile.TemporaryDirectory(prefix="swe-buggy-") as tmp_bug:
+                bug_ws = Path(tmp_bug)
+                _populate_workspace(bug_ws, public_task(manifest, row).initial_files)
+                buggy = sandbox.run(bug_ws, timeout=timeout, hidden_tests=hidden)
+        valid = correct.ok and correct.collected > 0 and (buggy is None or (not buggy.ok and buggy.error_kind == "failed_tests" and buggy.collected > 0))
+        results.append({"id": row["id"], "valid": valid, "reference": asdict(correct), "buggy": asdict(buggy) if buggy else None})
     record = {"manifest_sha256": sha256(manifest), "time": now(), "sandbox": sandbox.metadata,
               "valid": all(r["valid"] for r in results), "tasks": results}
     write_json(manifest.with_suffix(".validation.json"), record)

@@ -21,6 +21,7 @@ where = ["src"]
 
 [tool.setuptools.data-files]
 "share/swe-assistant/configs" = ["configs/*.toml"]
+"share/swe-assistant/data" = ["data/development_tasks.json"]
 "share/swe-assistant/examples/average" = ["examples/average/*.md", "examples/average/*.json"]
 "share/swe-assistant/examples/buggy_average" = ["examples/buggy_average/*.md", "examples/buggy_average/*.json"]
 "share/swe-assistant/examples/buggy_average/project" = ["examples/buggy_average/project/*.py"]

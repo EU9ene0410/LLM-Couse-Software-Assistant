@@ -8,7 +8,7 @@ runner = CliRunner()
 def test_help_and_subcommand_help():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0 and "generate" in result.output
-    for name in ("interactive", "configure-key", "doctor", "generate", "fix", "prepare-data", "validate-data", "evaluate", "report", "demo"):
+    for name in ("interactive", "configure-key", "doctor", "generate", "fix", "prepare-data", "validate-data", "evaluate", "run-dev", "report", "view", "demo"):
         assert runner.invoke(app, [name, "--help"]).exit_code == 0
 
 
@@ -46,3 +46,19 @@ def test_doctor_checks_stored_qwen_key_and_reports_insecure_store(monkeypatch):
     assert bad_res.exit_code == 1
     bad_info = json.loads(bad_res.output)
     assert bad_info["credential_present"] is False and "600" in bad_info["credential_error"]
+
+
+def test_run_dev_and_view_export_cli(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    seen = []
+    def fake_run_task(task, config, runs_dir, script, mode):
+        seen.append(task.id)
+        return SimpleNamespace(status="completed"), tmp_path
+    monkeypatch.setattr("swe_assistant.cli.run_task", fake_run_task)
+    dev_res = runner.invoke(app, ["run-dev", "--limit", "2", "--runs-dir", str(tmp_path / "dev-runs")])
+    assert dev_res.exit_code == 0 and seen == ["dev/add", "dev/palindrome"]
+
+    html_out = tmp_path / "panel.html"
+    view_res = runner.invoke(app, ["view", "--runs-dir", str(tmp_path / "dev-runs"), "--export", str(html_out)])
+    assert view_res.exit_code == 0 and html_out.is_file()

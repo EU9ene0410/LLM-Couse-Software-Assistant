@@ -5,12 +5,14 @@ import json
 
 import pytest
 
-from swe_assistant.bug_tasks import custom_tasks
+from swe_assistant.bug_tasks import custom_tasks, multifile_tasks
 from swe_assistant.config import load_config
 from swe_assistant.datasets import prepare_data, load_manifest, public_task, manifest_file, sha256, write_json
-from swe_assistant.models import AgentConfig, RunResult
+from swe_assistant.evaluator import validate_data
+from swe_assistant.models import AgentConfig, RunResult, ToolResult
 from swe_assistant.reporting import build_report
 from swe_assistant.sandbox import RUNNER
+from swe_assistant.viewer import export_dashboard, serve_dashboard
 
 
 def test_runner_is_valid_python():
@@ -98,3 +100,58 @@ def test_recorder_does_not_redact_non_secret_env_substrings(tmp_path, monkeypatc
     assert cleaned["thinking"] == "disabled"
     assert cleaned["limit"] == "100000"
     assert cleaned["leak"] == "err: [REDACTED]"
+
+
+def test_multifile_suite_manifest_and_report_batch_filters_and_viewer(tmp_path, monkeypatch):
+    mf_manifest = tmp_path / "mf" / "multifile_manifest.json"
+    data, created = prepare_data(mf_manifest, suite="multifile")
+    assert created and len(data["tasks"]) == 4 == len(multifile_tasks())
+    for row in load_manifest(mf_manifest)["tasks"]:
+        task = public_task(mf_manifest, row)
+        assert "reference_files" not in task.public_dict() and "test_hidden.py" not in task.initial_files
+
+    class MultifileSandboxDouble:
+        metadata = {"id": "mf-double"}
+        def check(self):
+            return True, self.metadata
+        def run(self, workspace, *, timeout, hidden_tests=None):
+            # Buggy files in initial_files lack reference markers such as 'copy.deepcopy' / 'heapq' / '100.0' / 'round('
+            texts = "\n".join(p.read_text() for p in workspace.rglob("*.py"))
+            is_ref = any(token in texts for token in ("value / 100.0", "heapq", "status >= 500", "copy.deepcopy"))
+            return ToolResult("", is_ref, collected=1, passed=1 if is_ref else 0, error_kind="" if is_ref else "failed_tests")
+
+    outcome = validate_data(mf_manifest, MultifileSandboxDouble())
+    assert outcome["valid"] is True
+
+    runs = tmp_path / "runs"
+    batch_run = RunResult("pkg_bug/order_pricing", "r-batch", "agent", "deepseek", "deepseek-flash",
+                          "custom-multifile-v1", status="completed", resolved=True, batch_id="b1",
+                          reflections=1, stagnations=0, duration=2.5, estimated_cost_cny=0.003)
+    adhoc_run = RunResult("interactive/1", "r-adhoc", "agent", "deepseek", "deepseek-flash",
+                          "interactive", status="api_error", resolved=None, batch_id=None, duration=0.5)
+    write_json(runs / "batch-b1" / "r-batch" / "result.json", asdict(batch_run))
+    (runs / "batch-b1" / "r-batch" / "events.jsonl").write_text(
+        json.dumps({"event": "reflection", "count": 1, "structured": True, "phenomenon": "<script>alert(1)</script>", "root_cause": "tax order", "hypothesis": "fix"}) + "\n",
+        encoding="utf-8",
+    )
+    write_json(runs / "batch-b1" / "batch.json", {"batch_id": "b1", "mode": "agent", "provider": "deepseek", "model": "deepseek-flash", "task_ids": ["pkg_bug/order_pricing"], "manifest_sha256": "h1"})
+    write_json(runs / "r-adhoc" / "result.json", asdict(adhoc_run))
+
+    filtered_md = tmp_path / "filtered.md"
+    count, errors = build_report(runs, filtered_md, batches_only=True)
+    assert count == 1 and not errors and "interactive/1" not in filtered_md.read_text()
+
+    by_id_md = tmp_path / "by_id.md"
+    count_id, _ = build_report(runs, by_id_md, batch_ids=["b1"])
+    assert count_id == 1 and "100.0%" in by_id_md.read_text()
+
+    with pytest.raises(ValueError, match="未找到指定批次"):
+        build_report(runs, tmp_path / "missing.md", batch_ids=["nonexistent"])
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "viewer-secret-token")
+    dashboard = export_dashboard(runs, tmp_path / "dashboard.html", batches_only=True)
+    html_text = dashboard.read_text(encoding="utf-8")
+    assert "pkg_bug/order_pricing" in html_text and "interactive/1" not in html_text
+    assert "</script><script>" not in html_text and "<\\/script>" in html_text
+    with pytest.raises(ValueError, match="回环地址"):
+        serve_dashboard(runs, host="0.0.0.0")

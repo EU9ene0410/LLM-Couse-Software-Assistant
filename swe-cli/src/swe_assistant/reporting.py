@@ -79,7 +79,7 @@ def load_results(runs_dir: Path):
     return rows, errors
 
 
-def build_report(runs_dir: Path, output: Path):
+def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, batch_ids: list[str] | None = None):
     rows, errors = load_results(runs_dir)
     batches = []
     for path in sorted(runs_dir.rglob("batch.json")):
@@ -87,6 +87,17 @@ def build_report(runs_dir: Path, output: Path):
             batches.append(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, ValueError) as exc:
             errors.append(f"{path}: {exc}")
+    wanted = {b.strip() for b in (batch_ids or []) if b and b.strip()}
+    if wanted:
+        known = {b.get("batch_id") for b in batches}
+        missing = sorted(wanted - known)
+        if missing:
+            raise ValueError(f"未找到指定批次 ID: {', '.join(missing)}")
+        batches = [b for b in batches if b.get("batch_id") in wanted]
+        rows = [r for r in rows if r.get("batch_id") in wanted]
+    elif batches_only:
+        known = {b.get("batch_id") for b in batches if b.get("batch_id")}
+        rows = [r for r in rows if r.get("batch_id") in known]
     real = [r for r in rows if not r["simulated"] and r.get("model_backend") != "reserved"]
     simulated = sum(r["simulated"] for r in rows)
     reserved = sum(r.get("model_backend") == "reserved" for r in rows)
@@ -103,14 +114,15 @@ def build_report(runs_dir: Path, output: Path):
         lines.append(f"|{batch['batch_id']}|{batch['mode']}|{planned}|{len(subset)}|{valid}|{success}|{label}|")
     if not batches:
         lines.append("|尚无正式批次|—|0|0|0|0|N/A|")
-    lines += ["", "## 分组统计（真实运行，包含失败）", "", "|模型|模式|来源|尝试|有效验收|成功|耗时均值/中位数|调用均值|修复均值|", "|---|---|---|---:|---:|---:|---|---:|---:|"]
+    lines += ["", "## 分组统计（真实运行，包含失败）", "", "|模型|模式|来源|尝试|有效验收|成功|耗时均值/中位数|调用均值|修复均值|反思均值|", "|---|---|---|---:|---:|---:|---|---:|---:|---:|"]
     groups = sorted({(r["provider"] + "/" + r["model"], r["mode"], r["source"]) for r in real})
     for model, mode, source in groups:
         subset = [r for r in real if r["provider"] + "/" + r["model"] == model and r["mode"] == mode and r["source"] == source]
         durations = [r["duration"] for r in subset]
         lines.append(f"|{model}|{mode}|{source}|{len(subset)}|{sum(r.get('resolved') is not None and (r.get('independent_tests') or {}).get('collected', 0) > 0 for r in subset)}|"
                      f"{sum(r.get('resolved') is True for r in subset)}|{statistics.mean(durations):.2f}s / {statistics.median(durations):.2f}s|"
-                     f"{statistics.mean(r['calls'] for r in subset):.2f}|{statistics.mean(r['repairs'] for r in subset):.2f}|")
+                     f"{statistics.mean(r['calls'] for r in subset):.2f}|{statistics.mean(r['repairs'] for r in subset):.2f}|"
+                     f"{statistics.mean(r.get('reflections', 0) for r in subset):.2f}|")
     lines += ["", "## 用量（真实运行）", ""]
     for field in ("input_tokens", "output_tokens", "cached_tokens", "estimated_cost_usd", "estimated_cost_cny"):
         known = [r[field] for r in real if r.get(field) is not None]
@@ -155,7 +167,7 @@ def build_report(runs_dir: Path, output: Path):
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(lines) + "\n", encoding="utf-8")
     output.with_suffix(".json").write_text(json.dumps({"runs": rows, "batches": batches, "errors": errors}, ensure_ascii=False, indent=2), encoding="utf-8")
-    columns = ["task_id", "run_id", "batch_id", "provider", "model", "response_model", "mode", "source", "status", "resolved", "calls", "retries", "repairs", "duration", "input_tokens", "output_tokens", "cached_tokens", "estimated_cost_usd", "estimated_cost_cny", "simulated"]
+    columns = ["task_id", "run_id", "batch_id", "provider", "model", "response_model", "mode", "source", "status", "resolved", "calls", "retries", "repairs", "reflections", "stagnations", "duration", "input_tokens", "output_tokens", "cached_tokens", "estimated_cost_usd", "estimated_cost_cny", "simulated"]
     with output.with_suffix(".csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, columns, extrasaction="ignore")
         writer.writeheader()

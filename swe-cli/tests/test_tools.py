@@ -63,3 +63,27 @@ def test_history_message_truncates_chatty_test_output_head_and_tail(tmp_path):
     assert "中间输出已省略" in payload["stdout"] and len(payload["stdout"]) < 8500
     assert len(payload["stderr"]) < 4500
     assert raw_result.stdout == noisy_stdout
+
+
+def test_search_files_and_check_syntax_tools(tmp_path):
+    tools = FileTools(tmp_path, None)
+    tools.write("pkg/calc.py", "class PricingEngine:\n    pass\n\ndef compute_discount(total):\n    return total * 0.8\n")
+    tools.write("pkg/broken.py", "def bad(\n    return 1\n")
+
+    hit = tools.execute(ToolCall("s1", "search_files", {"query": "compute_discount"}), 1)
+    assert hit.ok and "[符号] pkg/calc.py:4: def compute_discount" in hit.stdout
+
+    cls_hit = tools.execute(ToolCall("s2", "search_files", {"query": "PricingEngine"}), 1)
+    assert cls_hit.ok and "[符号] pkg/calc.py:1: class PricingEngine" in cls_hit.stdout
+
+    miss = tools.execute(ToolCall("s3", "search_files", {"query": "nonexistent_symbol_xyz"}), 1)
+    assert miss.ok and "未找到匹配项" in miss.stdout
+
+    ok_syn = tools.execute(ToolCall("c1", "check_syntax", {"path": "pkg/calc.py"}), 1)
+    assert ok_syn.ok and "语法预检通过" in ok_syn.stdout
+
+    bad_syn = tools.execute(ToolCall("c2", "check_syntax", {"path": "pkg/broken.py"}), 1)
+    assert not bad_syn.ok and bad_syn.error_kind == "syntax_error" and "pkg/broken.py:" in bad_syn.stderr
+
+    all_syn = tools.execute(ToolCall("c3", "check_syntax", {"path": "*"}), 1)
+    assert not all_syn.ok and "pkg/broken.py:" in all_syn.stderr
