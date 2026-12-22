@@ -139,10 +139,13 @@ def test_baseline_single_inference_even_when_tests_fail(tmp_path):
 
 
 def test_hidden_tests_only_reach_independent_evaluator(tmp_path):
-    result, directory, model, sandbox = run(tmp_path, [response(call("test", "run_tests")), response()])
+    result, directory, model, sandbox = run(tmp_path, [
+        response(call("edit", "apply_patch", path="solution.py", old="return 0", new="return 1"),
+                 call("test", "run_tests")), response()])
     before = deepcopy(model.messages)
     independent_evaluation(result, directory, sandbox, {"test_hidden.py": "SECRET_HIDDEN_CHECK"}, 10)
     assert result.resolved is True and model.messages == before
+    assert sandbox.requests[-1]["hidden_tests"] == {"test_hidden.py": "SECRET_HIDDEN_CHECK"}
     assert "SECRET_HIDDEN_CHECK" not in json.dumps(model.messages)
     assert not list((directory / "workspace").rglob("*hidden*"))
 
@@ -265,3 +268,111 @@ def test_structured_reflection_and_stagnation_detection(tmp_path):
     assert reflections[0]["root_cause"] == "solution.py 返回了常量 0"
     assert len(stagnations) == 1 and stagnations[0]["unchanged_files"] is True
     assert any("检测到停滞" in m["content"] for m in model.messages[2] if m["role"] == "user")
+
+
+@pytest.mark.parametrize("first", [
+    call("same", "write_file", path="solution.py", content="def f():\n    return 0\n"),
+    call("comment", "apply_patch", path="solution.py", old="return 0", new="return 0  # unchanged"),
+    call("onlytest", "write_file", path="tests/test_more.py", content="def test_ok(): pass\n"),
+    call("docs", "write_file", path="README.md", content="done"),
+    call("read", "list_files"),
+])
+def test_fix_requires_real_implementation_change(tmp_path, first):
+    result, directory, _, sandbox = run(tmp_path, [response(first, call("run", "run_tests")), response()])
+    assert result.status == "no_change" and result.changed_source_files == []
+    independent_evaluation(result, directory, sandbox, {"test_hidden.py": "hidden"}, 10)
+    assert not result.resolved and result.independent_tests["error_kind"] == "no_change"
+    assert len(sandbox.requests) == 1
+
+
+@pytest.mark.parametrize("kind", ["code", "test", "mixed"])
+def test_repair_classification_and_reflection_lifecycle(tmp_path, kind):
+    failure = ToolResult("", False, error_kind="failed_tests", collected=1)
+    source = call("patch", "apply_patch", path="solution.py", old="return 0", new="return 1")
+    test_edit = call("newtest", "write_file", path="tests/test_new.py", content="def test_ok(): pass\n")
+    changes = {"code": [source], "test": [test_edit], "mixed": [source, test_edit]}[kind]
+    result, _, _, _ = run(tmp_path, [
+        response(call("test1", "run_tests")),
+        response(*changes, call("test2", "run_tests"), content="[现象] 断言失败"),
+        response(content="[现象] 完成\n[根因] 摘要\n[假设] 不应计数"),
+    ], FakeSandbox([failure]))
+    assert result.repairs == 1 and result.repair_types == [kind]
+    assert result.reflections == 0
+    assert result.status == ("no_change" if kind == "test" else "completed")
+
+
+def test_noop_write_consumes_no_repair_and_original_tests_are_protected(tmp_path):
+    t = task()
+    t.initial_files["tests/test_public.py"] = "def test_public(): assert False\n"
+    model = CaptureModel([
+        response(call("t", "run_tests")),
+        response(call("noop", "apply_patch", path="solution.py", old="return 0", new="return 0"),
+                 call("blocked", "write_file", path="tests/test_public.py", content="")),
+        response(call("fix", "apply_patch", path="solution.py", old="return 0", new="return 1")),
+        response(),
+    ])
+    sandbox = FakeSandbox([ToolResult("", False, error_kind="failed_tests", collected=1)])
+    result, directory = Agent(AgentConfig(provider="mock"), model, sandbox, tmp_path).run(t)
+    assert result.repair_types == ["code"] and result.changed_source_files == ["solution.py"]
+    assert json.loads(model.messages[2][-1]["content"])["error_kind"] == "invalid_tool"
+    assert (directory / "workspace/tests/test_public.py").read_text() == t.initial_files["tests/test_public.py"]
+
+
+def test_agent_indexes_files_and_baseline_keeps_full_input_and_ignores_text_note(tmp_path):
+    _, _, model, _ = run(tmp_path, [response(call("read", "read_file", path="solution.py")), response()])
+    first = json.loads(model.messages[0][1]["content"])
+    assert "initial_files" not in first and first["file_index"] == {"solution.py": len(task().initial_files["solution.py"])}
+    assert "return 0" in model.messages[1][-1]["content"]
+    data = {"files": {"solution.py": "def f(): return 42"}, "note": "unused"}
+    model = CaptureModel([response(content=json.dumps(data))])
+    result, _ = Agent(AgentConfig(provider="mock"), model, FakeSandbox(), tmp_path).run(task(), "baseline")
+    assert result.status == "completed"
+    assert "run_tests" not in model.messages[0][0]["content"]
+    assert json.loads(model.messages[0][1]["content"]) == task().public_dict()
+
+
+def test_partial_baseline_output_cannot_override_initial_test_or_score(tmp_path):
+    t = task()
+    t.initial_files["tests/test_existing.py"] = "def test_existing(): assert False"
+    data = {"files": {"solution.py": "def f(): return 1", "tests/test_existing.py": "def test_skip(): pass"}}
+    sandbox = FakeSandbox()
+    model = CaptureModel([response(content=json.dumps(data))])
+    result, directory = Agent(AgentConfig(provider="mock"), model, sandbox, tmp_path).run(t, "baseline")
+    assert result.status == "invalid_output"
+    assert (directory / "workspace/solution.py").read_text() == t.initial_files["solution.py"]
+    assert (directory / "workspace/tests/test_existing.py").read_text() == t.initial_files["tests/test_existing.py"]
+    independent_evaluation(result, directory, sandbox, {"test_hidden.py": "hidden"}, 1)
+    assert result.resolved is False and not sandbox.requests
+
+
+def test_multiturn_token_estimate_anchors_on_usage_and_keeps_real_input_bytes(tmp_path):
+    from swe_assistant.agent import _estimate_text_tokens
+    from swe_assistant.tools import TOOL_SCHEMAS
+
+    class UsageModel(CaptureModel):
+        def complete(self, messages, tools, **kwargs):
+            answer = super().complete(messages, tools, **kwargs)
+            answer.input_tokens = 100 if len(self.messages) == 1 else None
+            return answer
+    model = UsageModel([response(call("list", "list_files")), response(call("read", "read_file", path="solution.py")), response()])
+    _, directory = Agent(AgentConfig(provider="mock"), model, FakeSandbox(), tmp_path).run(task())
+    requests = [row for row in map(json.loads, (directory / "events.jsonl").read_text().splitlines())
+                if row["event"] == "model_request"]
+    assert [r["calibrated_messages"] for r in requests] == [0, 2, 2]
+    for req, messages in zip(requests[1:], model.messages[1:]):
+        assert req["input_bound"] == 100 + _estimate_text_tokens(json.dumps(messages[2:], ensure_ascii=False)) + 64
+        assert req["input_bytes"] == len((json.dumps(messages, ensure_ascii=False) + json.dumps(TOOL_SCHEMAS, ensure_ascii=False)).encode())
+
+
+def test_compaction_keeps_ids_and_last_result_and_invalidates_estimate():
+    from swe_assistant.agent import _InputEstimate, _compact_old_reads
+    def turn(identifier, ok=True):
+        return [{"role": "assistant", "tool_calls": [{"id": identifier, "function": {"name": "read_file"}}]},
+                {"role": "tool", "tool_call_id": identifier, "content": json.dumps({"ok": ok, "stdout": "x" * 2000})}]
+    history = turn("1") + turn("2", False) + turn("3")
+    estimate = _InputEstimate([])
+    estimate.calibrate(history, 800, 2000)
+    assert _compact_old_reads(history) == 1
+    assert estimate.measure(history)[2] == 0
+    assert history[1]["tool_call_id"] == "1" and json.loads(history[1]["content"])["truncated"]
+    assert history[2:] == turn("2", False) + turn("3")

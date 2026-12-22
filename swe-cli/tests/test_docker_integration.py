@@ -25,6 +25,28 @@ def test_container_pass_fail_timeout_zero(tmp_path, sandbox, content, expected):
     assert outcome.ok is (expected == "")
 
 
+@pytest.mark.docker
+def test_binary_search_public_pass_needs_implementation_edit(tmp_path, sandbox):
+    from swe_assistant.agent import Agent
+    from swe_assistant.bug_tasks import custom_tasks
+    from swe_assistant.evaluator import independent_evaluation
+    from swe_assistant.models import AgentConfig, Task
+    from swe_assistant.providers import ScriptedModel
+
+    case = next(row for row in custom_tasks() if row["task"]["id"] == "bug/binary_search")
+    task = Task(**case["task"])
+    check = {"id": "test", "name": "run_tests", "arguments": {}}
+    edit = {"id": "edit", "name": "apply_patch",
+            "arguments": {"path": "solution.py", "old": "while lo < hi:", "new": "while lo <= hi:"}}
+    for calls, expected in (([check], "no_change"), ([edit, check], "completed")):
+        model = ScriptedModel([{"tool_calls": calls}, {"content": "完成"}])
+        result, directory = Agent(AgentConfig(provider="mock"), model, sandbox, tmp_path).run(task)
+        assert result.dev_tests["ok"] and result.status == expected
+        independent_evaluation(result, directory, sandbox, {"test_hidden.py": case["hidden"]}, 30)
+        assert result.resolved is (expected == "completed")
+        assert result.independent_tests["collected"] == (1 if expected == "completed" else 0)
+
+
 @pytest.mark.api
 def test_real_deepseek_api_smoke():
     if os.environ.get("SWE_ASSISTANT_RUN_API_TESTS") != "1":

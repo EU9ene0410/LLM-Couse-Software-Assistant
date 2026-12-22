@@ -4,7 +4,7 @@ from pathlib import Path
 import html
 import json
 
-from .reporting import Recorder, load_results, now
+from .reporting import Recorder, selected_runs, now
 
 
 def _load_run_details(runs_dir: Path, run_id: str) -> tuple[list[dict], str]:
@@ -32,20 +32,7 @@ def _load_run_details(runs_dir: Path, run_id: str) -> tuple[list[dict], str]:
 
 
 def render_dashboard_html(runs_dir: Path, *, batches_only: bool = False, batch_ids: list[str] | None = None) -> str:
-    rows, errors = load_results(runs_dir)
-    batches = []
-    for path in sorted(runs_dir.rglob("batch.json")):
-        try:
-            batches.append(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            continue
-    wanted = {b.strip() for b in (batch_ids or []) if b and b.strip()}
-    if wanted:
-        batches = [b for b in batches if b.get("batch_id") in wanted]
-        rows = [r for r in rows if r.get("batch_id") in wanted]
-    elif batches_only:
-        known = {b.get("batch_id") for b in batches if b.get("batch_id")}
-        rows = [r for r in rows if r.get("batch_id") in known]
+    rows, batches, errors = selected_runs(runs_dir, batches_only, batch_ids)
 
     cleaner = Recorder(runs_dir)
     enriched = []
@@ -64,7 +51,7 @@ def render_dashboard_html(runs_dir: Path, *, batches_only: bool = False, batch_i
         planned = len(batch.get("task_ids") or [])
         solved = sum(r.get("resolved") is True for r in subset)
         rate = (solved / planned * 100.0) if planned and not batch.get("simulated") else 0.0
-        cost = sum(r.get("estimated_cost_cny") or 0.0 for r in subset)
+        costs = [r.get("estimated_cost_cny") for r in subset]
         reflections = sum(r.get("reflections", 0) for r in subset)
         summary_cards.append({
             "batch_id": bid[:12],
@@ -73,7 +60,8 @@ def render_dashboard_html(runs_dir: Path, *, batches_only: bool = False, batch_i
             "planned": planned,
             "solved": solved,
             "rate": round(rate, 1),
-            "cost_cny": round(cost, 4),
+            "cost_cny": round(sum(costs), 4) if costs and None not in costs else None,
+            "unknown_costs": costs.count(None),
             "reflections": reflections,
         })
 
@@ -151,7 +139,7 @@ if (!DATA.batches.length) {{
       <div style="font-size:13px;color:#59636e;margin:4px 0">${{esc(b.model)}}</div>
       <div style="font-size:20px;font-weight:700;margin-top:4px">${{b.solved}} / ${{b.planned}} <span style="font-size:14px;color:#0969da">(${{b.rate}}%)</span></div>
       <div class="bar-bg"><div class="bar-fill" style="width:${{Math.min(100, b.rate)}}%"></div></div>
-      <div style="font-size:12px;color:#59636e;margin-top:8px">反思次数: ${{b.reflections}} | 估算费用: ¥${{b.cost_cny}}</div>
+      <div style="font-size:12px;color:#59636e;margin-top:8px">反思次数: ${{b.reflections}} | 估算费用: ${{b.cost_cny == null ? "unknown" : "¥" + b.cost_cny}}（未知 ${{b.unknown_costs}} 条）</div>
     </div>`).join("");
 }}
 
@@ -208,7 +196,9 @@ function selectRun(id) {{
     <h2 style="margin:0 0 8px;font-size:18px">${{esc(r.task_id)}} <span style="font-size:13px;color:#59636e">(${{esc(r.run_id.slice(0,12))}})</span></h2>
     <div style="font-size:13px;color:#59636e;margin-bottom:12px">
       状态: <strong>${{esc(r.status)}}</strong> | 独立验收: <strong>${{String(r.resolved)}}</strong> |
-      耗时: ${{Number(r.duration || 0).toFixed(2)}}s | Token(入/出/缓): ${{r.input_tokens ?? "?"}}/${{r.output_tokens ?? "?"}}/${{r.cached_tokens ?? "?"}} |
+      生成及开发测试: ${{Number(r.duration || 0).toFixed(2)}}s | 验收: ${{r.independent_duration == null ? "—" : Number(r.independent_duration).toFixed(2) + "s"}} |
+      总耗时: ${{r.total_duration == null ? "—" : Number(r.total_duration).toFixed(2) + "s"}} |
+      Token(入/出/缓): ${{r.input_tokens ?? "?"}}/${{r.output_tokens ?? "?"}}/${{r.cached_tokens ?? "?"}} |
       估算费用: ${{r.estimated_cost_cny != null ? "¥" + Number(r.estimated_cost_cny).toFixed(6) : "unknown"}}
     </div>
     <h3 style="font-size:15px;margin:14px 0 6px">执行与反思时间线</h3>

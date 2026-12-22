@@ -87,3 +87,28 @@ def test_search_files_and_check_syntax_tools(tmp_path):
 
     all_syn = tools.execute(ToolCall("c3", "check_syntax", {"path": "*"}), 1)
     assert not all_syn.ok and "pkg/broken.py:" in all_syn.stderr
+
+
+def test_read_line_ranges_and_invalid_bounds(tmp_path):
+    tools = FileTools(tmp_path, None)
+    tools.write("mod.py", "first\nsecond\nthird\n")
+    def read(**args):
+        return tools.execute(ToolCall("id", "read_file", {"path": "mod.py", **args}), 1)
+    assert read(start_line=2, end_line=2).stdout == "second\n"
+    assert read(end_line=1).stdout == "first\n"
+    assert read(start_line=3).stdout == "third\n"
+    for args in ({"start_line": 0}, {"end_line": True}, {"start_line": 4},
+                 {"start_line": 2, "end_line": 1}, {"offset": 3}):
+        assert not read(**args).ok
+
+
+def test_protected_tests_reject_patches_and_aliases_but_allow_new_tests(tmp_path):
+    tools = FileTools(tmp_path, None)
+    tools.initialize({"tests/test_base.py": "x = 1", "test_root.py": "x = 1"})
+    for path in ("tests/./test_base.py", "tests//test_base.py", "TESTS/test_base.py", "test_root.py"):
+        with pytest.raises(ValueError, match="原有测试只读"):
+            tools.write(path, "x = 0")
+    result = tools.execute(ToolCall("bad", "apply_patch", {"path": "test_root.py", "old": "1", "new": "0"}), 1)
+    assert not result.ok
+    assert tools.write("tests/test_added.py", "a = 1") == "tests/test_added.py"
+    assert tools.write("tests/test_added.py", "a = 2") == "tests/test_added.py"

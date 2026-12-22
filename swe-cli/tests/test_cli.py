@@ -62,3 +62,42 @@ def test_run_dev_and_view_export_cli(tmp_path, monkeypatch):
     html_out = tmp_path / "panel.html"
     view_res = runner.invoke(app, ["view", "--runs-dir", str(tmp_path / "dev-runs"), "--export", str(html_out)])
     assert view_res.exit_code == 0 and html_out.is_file()
+
+
+def test_prepare_data_defaults_to_suite_specific_paths(monkeypatch, tmp_path):
+    from swe_assistant import cli
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    response = runner.invoke(app, ["prepare-data", "--suite", "multifile"])
+    assert response.exit_code == 0 and (tmp_path / "data/multifile_manifest.json").exists()
+    assert not (tmp_path / "data/eval_manifest.json").exists()
+
+
+def test_evaluate_preflight_and_interrupted_exit(monkeypatch, tmp_path):
+    from swe_assistant.datasets import prepare_data, write_json
+    manifest = tmp_path / "data/manifest.json"
+    prepare_data(manifest, suite="multifile")
+    runs = tmp_path / "runs"
+    args = ["evaluate", "--manifest", str(manifest), "--runs-dir", str(runs), "--experiment-id", "pair"]
+    result = runner.invoke(app, args)
+    assert isinstance(result.exception, ValueError) and "DEEPSEEK_API_KEY" in str(result.exception)
+    assert not runs.exists()
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "offline-test-key")
+    def interrupted(*args, **kwargs):
+        assert kwargs["experiment_id"] == "pair"
+        write_json(runs / "batch.json", {"batch_id": "abc", "status": "interrupted"})
+        return runs
+    monkeypatch.setattr("swe_assistant.cli.evaluate_batch", interrupted)
+    result = runner.invoke(app, args)
+    assert result.exit_code == 130 and "--resume abc" in result.output
+
+
+def test_report_cli_defaults_to_batches_only(tmp_path):
+    from dataclasses import asdict
+    from swe_assistant.models import RunResult
+    from swe_assistant.datasets import write_json
+    runs = tmp_path / "runs"
+    write_json(runs / "adhoc/result.json", asdict(RunResult("adhoc", "a", "agent", "qwen", "m", "user")))
+    output = tmp_path / "report.md"
+    args = ["report", "--runs-dir", str(runs), "--output", str(output)]
+    assert runner.invoke(app, args).exit_code == 0 and "adhoc" not in output.read_text()
+    assert runner.invoke(app, args + ["--include-standalone"]).exit_code == 0 and "adhoc" in output.read_text()

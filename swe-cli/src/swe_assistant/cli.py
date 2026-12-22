@@ -13,7 +13,7 @@ import typer
 from .agent import Agent
 from .config import load_config
 from .credentials import load_credential, save_credential, delete_credential
-from .datasets import prepare_data, load_manifest, load_development_tasks
+from .datasets import MANIFEST_NAMES, prepare_data, load_manifest, load_development_tasks
 from .evaluator import evaluate as evaluate_batch, validate_data as validate_dataset
 from .models import Task, ModelError
 from .costs import estimate_cny
@@ -168,10 +168,13 @@ def fix(project: Path = typer.Option(..., exists=True, file_okay=False),
 
 
 @app.command("prepare-data")
-def prepare_data_command(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json"),
+def prepare_data_command(manifest: Path | None = typer.Option(None, help="留空时按套件选择独立的清单路径"),
                          source_file: Path | None = typer.Option(None, help="可选：已下载的官方 HumanEval.jsonl.gz"),
                          suite: str = typer.Option("standard", help="standard（20+10）/ multifile（4 跨模块包）/ extended（全部 34 题）")):
     """固定种子准备评测清单；不运行题目代码。"""
+    if suite not in MANIFEST_NAMES:
+        raise ValueError("suite 必须为 standard、multifile 或 extended")
+    manifest = manifest or ROOT / "data" / MANIFEST_NAMES[suite]
     data, created = prepare_data(manifest, source_file, suite=suite)
     typer.echo(f"{'已生成' if created else '已验证并保留现有'}清单：{manifest}\n套件：{data.get('suite', suite)}；任务数：{len(data['tasks'])}；seed={data['seed']}")
     typer.echo("参考实现及初始 Bug 的 Docker 验证尚需 validate-data；隐藏数据不进入 Agent 工作区。")
@@ -191,6 +194,8 @@ def validate_data_command(manifest: Path = typer.Option(ROOT / "data/eval_manife
 def evaluate(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json", exists=True),
              mode: str = typer.Option("agent"),
              config: Path = typer.Option(ASSETS / "configs/deepseek.toml"),
+             experiment_id: str = typer.Option("", help="同次对照的两个批次使用相同编号，重复实验请更换编号"),
+             resume: str | None = typer.Option(None, help="续评已中断的批次，填写完整批次 ID"),
              runs_dir: Path = typer.Option(ROOT / "runs")):
     """串行批量评估；保留所有任务，独立验收不反馈给 Agent。"""
     if mode not in {"baseline", "agent"}:
@@ -206,9 +211,17 @@ def evaluate(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json", exi
     # Explicitly fail before constructing an experiment that cannot call a real provider.
     if not getattr(create_model(settings), "ready", False):
         raise ValueError("云端接口按要求尚未接入，正式评估暂不可运行；未发送请求、未生成伪实验结果")
+    key = load_credential(settings.api_key_env)
+    if not key or any(c.isspace() for c in key):
+        raise ValueError(f"请先配置有效的 {settings.api_key_env}，未启动批次")
     directory = evaluate_batch(manifest, mode, settings, lambda: create_model(settings),
-                               DockerSandbox(settings.docker_image), runs_dir, progress)
+                               DockerSandbox(settings.docker_image), runs_dir, progress,
+                               experiment_id=experiment_id, resume=resume)
     typer.echo(f"批次记录：{directory}")
+    batch = json.loads((directory / "batch.json").read_text(encoding="utf-8"))
+    if batch["status"] == "interrupted":
+        typer.echo(f"批次已中断。使用相同参数并增加 --resume {batch['batch_id']} 继续。")
+        raise typer.Exit(130)
 
 
 @app.command("run-dev")
@@ -237,7 +250,7 @@ def run_dev_command(tasks_file: Path = typer.Option(ASSETS / "data/development_t
 @app.command()
 def report(runs_dir: Path = typer.Option(ROOT / "runs"),
            output: Path = typer.Option(ROOT / "reports/evaluation.md"),
-           batches_only: bool = typer.Option(False, "--batches-only", help="仅汇总正式 evaluate 批次记录，排除单次交互/冒烟运行"),
+           batches_only: bool = typer.Option(True, "--batches-only/--include-standalone", help="默认仅汇总正式批次，后者包含单次运行"),
            batch_id: list[str] | None = typer.Option(None, "--batch-id", help="仅汇总指定 batch_id（可多次传入）")):
     """从既有 JSON 记录重算 Markdown、JSON、CSV；不调用模型。"""
     count, errors = build_report(runs_dir, output, batches_only=batches_only, batch_ids=batch_id)

@@ -14,6 +14,8 @@ HUMANEVAL_REVISION = "b9453e8f1865df0a0057a1383767caa400acfbcf"
 SOURCE_URL = f"https://raw.githubusercontent.com/openai/human-eval/{HUMANEVAL_REVISION}/data/HumanEval.jsonl.gz"
 EXPECTED_SHA256 = "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef"
 SEED = 20261111
+MANIFEST_NAMES = {"standard": "eval_manifest.json", "multifile": "multifile_manifest.json",
+                  "extended": "extended_manifest.json"}
 
 
 def sha256(path: Path):
@@ -26,12 +28,14 @@ def write_json(path: Path, data):
 
 
 def prepare_data(manifest: Path, source_file: Path | None = None, *, suite: str = "standard"):
-    if suite not in {"standard", "multifile", "extended"}:
+    if suite not in MANIFEST_NAMES:
         raise ValueError("suite 必须为 standard、multifile 或 extended")
     manifest = manifest.resolve()
     if manifest.exists():
-        load_manifest(manifest)
-        return json.loads(manifest.read_text(encoding="utf-8")), False
+        data = load_manifest(manifest)
+        if data.get("suite") != suite:
+            raise ValueError(f"已有清单套件 {data.get('suite', '未知')} 与请求的 {suite} 不一致，请指定其他清单路径")
+        return data, False
     root = manifest.parent
     root.mkdir(parents=True, exist_ok=True)
     selected = []
@@ -57,12 +61,14 @@ def prepare_data(manifest: Path, source_file: Path | None = None, *, suite: str 
             raise ValueError("HumanEval 数据格式无效")
         if raw.exists() and raw.read_bytes() != content:
             raise ValueError("已有原始数据不同，拒绝覆盖；请使用新的数据目录")
-        raw.write_bytes(content)
+        if not raw.exists():
+            raw.write_bytes(content)
         selected = random.Random(SEED).sample(sorted(records, key=lambda r: int(r["task_id"].split("/")[-1])), 20)
         selected.sort(key=lambda r: int(r["task_id"].split("/")[-1]))
         raw_info = {"url": SOURCE_URL, "revision": HUMANEVAL_REVISION, "license": "MIT",
                     "sha256": sha256(raw), "imported_from_local_file": source_file is not None}
     entries = []
+    pending = {}
 
     def store(task_data, hidden, reference=None, reference_files=None):
         task = Task(**task_data)
@@ -73,16 +79,15 @@ def prepare_data(manifest: Path, source_file: Path | None = None, *, suite: str 
             paths["reference_files"] = root / "private" / slug / "reference_files.json"
         else:
             paths["reference"] = root / "private" / slug / "reference.py"
-        for p in paths.values():
-            p.parent.mkdir(parents=True, exist_ok=True)
-        write_json(paths["task"], task.public_dict())
-        paths["hidden"].write_text(hidden, encoding="utf-8")
+        pending[paths["task"]] = json.dumps(task.public_dict(), ensure_ascii=False, indent=2) + "\n"
+        pending[paths["hidden"]] = hidden
         if reference_files is not None:
-            write_json(paths["reference_files"], reference_files)
+            pending[paths["reference_files"]] = json.dumps(reference_files, ensure_ascii=False, indent=2) + "\n"
         else:
-            paths["reference"].write_text(reference, encoding="utf-8")
+            pending[paths["reference"]] = reference
         entries.append({"id": task.id, "kind": task.kind, "source": task.source,
-                        **{k: {"path": p.relative_to(root).as_posix(), "sha256": sha256(p)} for k, p in paths.items()}})
+                        **{k: {"path": p.relative_to(root).as_posix(), "sha256": hashlib.sha256(pending[p].encode()).hexdigest()}
+                           for k, p in paths.items()}})
 
     for row in selected:
         entry = row["entry_point"]
@@ -98,7 +103,18 @@ def prepare_data(manifest: Path, source_file: Path | None = None, *, suite: str 
         multifile_count = len(mf_rows)
         for row in mf_rows:
             store(row["task"], row["hidden"], reference_files=row["reference_files"])
-    data = {"schema_version": 1, "suite": suite, "seed": SEED,
+    # Suites share files. Never rewrite a task that another validated manifest may reference.
+    for path, text in pending.items():
+        if path.is_symlink() or any(p.is_symlink() for p in path.parents if p.is_relative_to(root)):
+            raise ValueError(f"数据目录禁止符号链接: {path}")
+        if path.exists() and path.read_bytes() != text.encode():
+            raise ValueError(f"已有数据文件内容不一致，拒绝覆盖: {path}")
+    for path, text in pending.items():
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                stream.write(text.encode())
+    data = {"schema_version": 2, "suite": suite, "seed": SEED,
             "human_eval_count": len(selected),
             "custom_bug_count": 10 if suite in {"standard", "extended"} else 0,
             "multifile_bug_count": multifile_count,
@@ -126,7 +142,7 @@ def manifest_file(manifest: Path, record: dict):
 
 def load_manifest(manifest: Path):
     data = json.loads(manifest.read_text(encoding="utf-8"))
-    if data.get("schema_version") != 1 or not isinstance(data.get("tasks"), list) or not data["tasks"]:
+    if data.get("schema_version") not in {1, 2} or not isinstance(data.get("tasks"), list) or not data["tasks"]:
         raise ValueError("无效数据清单")
     ids = [row["id"] for row in data["tasks"]]
     if len(ids) != len(set(ids)):
@@ -142,6 +158,22 @@ def load_manifest(manifest: Path):
             manifest_file(manifest, row["reference"])
         else:
             raise ValueError("清单缺少参考实现记录")
+    # Historical v1 standard manifests have no suite or multifile count. Only normalize
+    # in memory so their original bytes and Docker validation hashes stay unchanged.
+    counts = {key: sum(r["source"] == source for r in data["tasks"]) for key, source in (
+        ("human_eval_count", "HumanEval"), ("custom_bug_count", "custom-bug-v1"),
+        ("multifile_bug_count", "custom-multifile-v1"))}
+    if data["schema_version"] == 1 and "suite" not in data and tuple(counts.values()) == (20, 10, 0):
+        data["suite"] = "standard"
+    if "suite" in data or data["schema_version"] == 2:
+        expected = {"standard": (20, 10, 0), "multifile": (0, 0, 4), "extended": (20, 10, 4)}
+        if expected.get(data.get("suite")) != tuple(counts.values()) or sum(counts.values()) != len(ids):
+            raise ValueError("清单套件与任务来源或数量不一致")
+        for key, value in counts.items():
+            if data["schema_version"] == 1:
+                data.setdefault(key, value)
+            if data.get(key) != value:
+                raise ValueError(f"清单计数不一致: {key}")
     return data
 
 

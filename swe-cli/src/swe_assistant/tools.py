@@ -6,6 +6,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 
 from .models import ToolCall, ToolResult
 from .credentials import STORE_DIRECTORY
@@ -97,6 +98,25 @@ def is_test(relative: str) -> bool:
     return "tests" in p.parts or p.name.startswith("test_") or p.name.endswith("_test.py")
 
 
+def changed_sources(initial: dict[str, str], current: dict[str, str]) -> list[str]:
+    """Ignore test-only edits, whitespace and comments when checking a Python fix."""
+    changed = []
+    for name, content in current.items():
+        if not name.endswith(".py") or is_test(name):
+            continue
+        original = initial.get(name, "")
+        if original == content:
+            continue
+        try:
+            if ast.dump(ast.parse(original)) == ast.dump(ast.parse(content)):
+                continue
+        except (SyntaxError, RecursionError):
+            # Repairing a syntax error is a valid source edit.
+            pass
+        changed.append(name)
+    return sorted(changed)
+
+
 def reject_plugin_injection(files: dict[str, str]):
     for name, content in files.items():
         if not name.endswith(".py"):
@@ -109,21 +129,29 @@ def reject_plugin_injection(files: dict[str, str]):
             raise ValueError(f"拒绝额外 pytest 插件声明: {name}")
 
 
-def schema(name, description, properties):
+def schema(name, description, properties, optional=()):
     return {"type": "function", "function": {"name": name, "description": description,
             "parameters": {"type": "object", "properties": properties,
-                           "required": list(properties), "additionalProperties": False}}}
+                           "required": [k for k in properties if k not in optional], "additionalProperties": False}}}
 
 
 TOOL_SCHEMAS = [
     schema("list_files", "列出任务工作区文件", {}),
     schema("search_files", "在工作区内检索关键词、正则表达式或 Python 函数/类符号定义", {"query": {"type": "string"}}),
-    schema("read_file", "读取任务文件", {"path": {"type": "string"}}),
+    schema("read_file", "读取文件，可指定从 1 开始的起止行（包含两端）",
+           {"path": {"type": "string"}, "start_line": {"type": "integer", "minimum": 1},
+            "end_line": {"type": "integer", "minimum": 1}}, optional=("start_line", "end_line")),
     schema("write_file", "写入代码或开发测试；测试使用 tests/test_*.py", {"path": {"type": "string"}, "content": {"type": "string"}}),
     schema("apply_patch", "精确替换唯一匹配的文本，old 必须非空", {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}}),
     schema("check_syntax", "使用 AST 静态预检 Python 语法（path 传具体 .py 路径，或传 '*' 检查全部 Python 文件）", {"path": {"type": "string"}}),
     schema("run_tests", "在无网络 Docker 沙箱内运行开发测试", {}),
 ]
+_PARAMETERS = {t["function"]["name"]: t["function"]["parameters"] for t in TOOL_SCHEMAS}
+
+
+def _path_key(relative: str) -> str:
+    # Handle aliases on case-insensitive / Unicode-normalizing filesystems.
+    return unicodedata.normalize("NFC", PurePosixPath(relative).as_posix()).casefold()
 
 
 class FileTools:
@@ -132,17 +160,41 @@ class FileTools:
         self.root.mkdir(parents=True, exist_ok=True)
         self.last_test = None
         self.last_test_fingerprint = None
+        self._protected = set()
 
-    def write(self, relative: str, content: str):
-        if not isinstance(content, str) or len(content.encode()) > MAX_FILE_BYTES:
-            raise ValueError("文件必须为 UTF-8 文本，且不超过 128000 字节")
-        path = safe_path(self.root, relative)
+    def initialize(self, files: dict[str, str]):
+        self.write_files(files)
+        self._protected = {_path_key(path) for path in files if is_test(path)}
+
+    def write(self, relative: str, content: str) -> str:
+        changes = self.write_files({relative: content})
+        return changes[0] if changes else ""
+
+    def write_files(self, changes: dict[str, str]) -> list[str]:
+        """Validate the complete proposal before writing any baseline or initial files."""
         files = file_map(self.root)
-        files[relative] = content
+        pending = {}
+        for name, content in changes.items():
+            if not isinstance(content, str) or len(content.encode()) > MAX_FILE_BYTES:
+                raise ValueError("文件必须为 UTF-8 文本，且不超过 128000 字节")
+            path = safe_path(self.root, name)
+            relative = path.relative_to(self.root).as_posix()
+            if files.get(relative) == content:
+                continue
+            if _path_key(relative) in self._protected:
+                raise ValueError(f"原有测试只读，请在独立测试文件添加回归用例: {relative}")
+            if relative in pending or path.is_dir():
+                raise ValueError(f"重复路径或目录冲突: {relative}")
+            files[relative] = content
+            pending[relative] = path
         if len(files) > MAX_FILES or sum(len(v.encode()) for v in files.values()) > MAX_WORKSPACE_BYTES:
             raise ValueError("工作区超过文件数或大小限制")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        if any(parent.as_posix() in files for name in files for parent in PurePosixPath(name).parents):
+            raise ValueError("文件路径与目录冲突")
+        for relative, path in pending.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(files[relative], encoding="utf-8")
+        return list(pending)
 
     def fingerprint(self):
         import hashlib
@@ -214,14 +266,13 @@ class FileTools:
         try:
             if not isinstance(call.id, str) or not call.id or not isinstance(call.arguments, dict):
                 raise ValueError("调用 ID 或参数格式无效")
-            expected = {"list_files": set(), "search_files": {"query"}, "read_file": {"path"},
-                        "write_file": {"path", "content"}, "apply_patch": {"path", "old", "new"},
-                        "check_syntax": {"path"}, "run_tests": set()}
-            if call.name not in expected:
+            params = _PARAMETERS.get(call.name)
+            if params is None:
                 raise ValueError(f"未知工具: {call.name}")
-            if set(call.arguments) != expected[call.name]:
-                raise ValueError(f"{call.name} 参数必须为 {sorted(expected[call.name])}")
             args = call.arguments
+            if not set(params["required"]) <= args.keys() <= params["properties"].keys():
+                raise ValueError(f"{call.name} 参数无效，必须提供 {params['required']}")
+            changed_path = ""
             if call.name == "list_files":
                 output = "\n".join(file_map(self.root))
             elif call.name == "search_files":
@@ -231,9 +282,16 @@ class FileTools:
                 if path.stat().st_size > MAX_FILE_BYTES:
                     raise ValueError("文件过大")
                 output = path.read_text(encoding="utf-8")
+                if "start_line" in args or "end_line" in args:
+                    lines = output.splitlines(keepends=True)
+                    start = args.get("start_line", 1)
+                    end = args.get("end_line", len(lines))
+                    if type(start) is not int or type(end) is not int or not 1 <= start <= end or start > len(lines):
+                        raise ValueError(f"行号必须为正整数，起始行不能超过结束行或文件总行数 {len(lines)}")
+                    output = "".join(lines[start - 1:end])
             elif call.name == "write_file":
-                self.write(args["path"], args["content"])
-                output = f"已写入 {args['path']}"
+                changed_path = self.write(args["path"], args["content"])
+                output = f"已写入 {changed_path}" if changed_path else "文件内容未变"
             elif call.name == "apply_patch":
                 path = safe_path(self.root, args["path"])
                 text = path.read_text(encoding="utf-8")
@@ -242,8 +300,8 @@ class FileTools:
                 count = text.count(args["old"])
                 if count != 1:
                     raise ValueError(f"old 需要恰好匹配一次，实际 {count} 次")
-                self.write(args["path"], text.replace(args["old"], args["new"], 1))
-                output = f"已修改 {args['path']}"
+                changed_path = self.write(args["path"], text.replace(args["old"], args["new"], 1))
+                output = f"已修改 {changed_path}" if changed_path else "文件内容未变"
             elif call.name == "check_syntax":
                 ok, detail = self._check_syntax(args["path"])
                 return ToolResult(call.id, ok, stdout=detail if ok else "", stderr="" if ok else detail,
@@ -254,7 +312,7 @@ class FileTools:
                 self.last_test = result
                 self.last_test_fingerprint = self.fingerprint()
                 return result
-            return ToolResult(call.id, True, stdout=output[:16000], truncated=len(output) > 16000,
+            return ToolResult(call.id, True, stdout=output[:16000], truncated=len(output) > 16000, changed_path=changed_path,
                               duration=time.monotonic() - started)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             return ToolResult(str(call.id), False, stderr=str(exc)[:4000], error_kind="invalid_tool",

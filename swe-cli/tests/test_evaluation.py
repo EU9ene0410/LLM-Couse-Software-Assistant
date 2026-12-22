@@ -71,3 +71,51 @@ def test_evaluation_requires_current_reference_validation(tmp_path):
     manifest.write_text(manifest.read_text() + "\n")
     with pytest.raises(ValueError, match="重新 validate-data"):
         evaluate(manifest, "baseline", AgentConfig(provider="mock"), lambda: None, sandbox, tmp_path / "runs")
+
+
+@pytest.mark.parametrize("phase", ["model", "independent"])
+def test_resume_reuses_evaluated_tasks_and_unscored_artifacts(tmp_path, phase):
+    from swe_assistant.reporting import selected_runs
+    manifest = synthetic_manifest(tmp_path)
+    sandbox = BatchSandboxDouble()
+    validate_data(manifest, sandbox)
+    config = AgentConfig(provider="mock")
+    calls = []
+    class Model:
+        def complete(self, messages, tools, **kwargs):
+            calls.append(json.loads(messages[1]["content"])["id"])
+            if phase == "model" and len(calls) == 2:
+                raise KeyboardInterrupt
+            from swe_assistant.models import ModelResponse
+            return ModelResponse(content=json.dumps({"files": {"solution.py": "def f(): return 1"}}))
+
+    class InterruptedSandbox(BatchSandboxDouble):
+        stopped = False
+        def run(self, workspace, *, timeout, hidden_tests=None):
+            if phase == "independent" and hidden_tests and not self.stopped and len(calls) == 2:
+                self.stopped = True
+                raise KeyboardInterrupt
+            return super().run(workspace, timeout=timeout, hidden_tests=hidden_tests)
+    args = manifest, "baseline", config, Model, InterruptedSandbox(), tmp_path / "runs"
+    root = evaluate(*args, experiment_id="one")
+    plan = json.loads((root / "batch.json").read_text())
+    assert plan["status"] == "interrupted" and len(plan["run_ids"]) == 2
+    resume = plan["batch_id"]
+    with pytest.raises(ValueError, match="配置"):
+        evaluate(*args, experiment_id="two", resume=resume)
+    if phase == "independent":
+        artifact = root / plan["run_ids"][1] / "workspace/solution.py"
+        original = artifact.read_bytes()
+        artifact.write_text("# changed")
+        with pytest.raises(ValueError, match="产物"):
+            evaluate(*args, experiment_id="one", resume=resume)
+        artifact.write_bytes(original)
+    assert evaluate(*args, experiment_id="one", resume=resume) == root
+    finished = json.loads((root / "batch.json").read_text())
+    assert finished["status"] == "completed" and finished["finished_at"]
+    assert calls == ["unit/0", "unit/1"] + (["unit/1"] if phase == "model" else []) + ["unit/2"]
+    assert finished["run_ids"][0] == plan["run_ids"][0]
+    rows, _, errors = selected_runs(root, True, None)
+    assert not errors and len(rows) == 3 and all(r["resolved"] and r["total_duration"] >= r["duration"] for r in rows)
+    with pytest.raises(ValueError, match="中断批次"):
+        evaluate(*args, experiment_id="one", resume=resume)

@@ -65,11 +65,21 @@ def load_results(runs_dir: Path):
     rows = []
     errors = []
     for path in sorted(runs_dir.rglob("result.json")):
+        if "workspace" in path.relative_to(runs_dir).parts:
+            continue
         try:
             row = json.loads(path.read_text(encoding="utf-8"))
             for key in ("task_id", "run_id", "mode", "status", "simulated", "provider", "model", "source", "calls", "retries", "repairs", "duration"):
                 if key not in row:
                     raise ValueError(f"缺少 {key}")
+            outcome = row.get("independent_tests") or {}
+            # Historical records only have the sandbox's measured test duration.
+            if row.get("independent_duration") is None:
+                row["independent_duration"] = outcome.get("duration")
+                if outcome.get("error_kind") == "missing_artifact":
+                    row["independent_duration"] = 0.0
+            if row.get("total_duration") is None and row["independent_duration"] is not None:
+                row["total_duration"] = row["duration"] + row["independent_duration"]
             rows.append(row)
         except (OSError, ValueError, TypeError) as exc:
             errors.append(f"{path}: {exc}")
@@ -79,13 +89,18 @@ def load_results(runs_dir: Path):
     return rows, errors
 
 
-def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, batch_ids: list[str] | None = None):
+def selected_runs(runs_dir: Path, batches_only: bool, batch_ids: list[str] | None):
     rows, errors = load_results(runs_dir)
     batches = []
     for path in sorted(runs_dir.rglob("batch.json")):
+        if "workspace" in path.relative_to(runs_dir).parts:
+            continue
         try:
-            batches.append(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, ValueError) as exc:
+            batch = json.loads(path.read_text(encoding="utf-8"))
+            if not batch.get("batch_id") or not batch.get("mode") or not isinstance(batch.get("task_ids"), list):
+                raise ValueError("批次缺少 ID、模式或任务清单")
+            batches.append(batch)
+        except (OSError, ValueError, AttributeError) as exc:
             errors.append(f"{path}: {exc}")
     wanted = {b.strip() for b in (batch_ids or []) if b and b.strip()}
     if wanted:
@@ -98,42 +113,92 @@ def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, ba
     elif batches_only:
         known = {b.get("batch_id") for b in batches if b.get("batch_id")}
         rows = [r for r in rows if r.get("batch_id") in known]
+    by_id = {b["batch_id"]: b for b in batches}
+    if len(by_id) != len(batches):
+        raise ValueError("批次 ID 重复")
+    active = []
+    seen = set()
+    for row in rows:
+        batch = by_id.get(row.get("batch_id"))
+        if batch:
+            if row["run_id"] in batch.get("interrupted_run_ids", []):
+                continue
+            key = (batch["batch_id"], row["task_id"])
+            if (key in seen or row["task_id"] not in batch["task_ids"] or row["mode"] != batch["mode"]
+                    or ("run_ids" in batch and row["run_id"] not in batch["run_ids"])):
+                errors.append(f"重复或与批次计划不一致的记录，已排除: {row['run_id']}")
+                continue
+            seen.add(key)
+            row["experiment_id"] = batch.get("experiment_id", "")
+        active.append(row)
+    return active, batches, errors
+
+
+def _mean_seconds(rows, field):
+    values = [r.get(field) for r in rows]
+    return "unknown" if None in values else f"{statistics.mean(values):.2f}s"
+
+
+def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, batch_ids: list[str] | None = None):
+    rows, batches, errors = selected_runs(runs_dir, batches_only, batch_ids)
     real = [r for r in rows if not r["simulated"] and r.get("model_backend") != "reserved"]
     simulated = sum(r["simulated"] for r in rows)
     reserved = sum(r.get("model_backend") == "reserved" for r in rows)
     lines = ["# AI 软件开发助手评估汇总", "", f"生成时间（UTC）：{now()}", "",
              f"发现 {len(rows)} 条运行，真实模型 {len(real)} 条，离线模拟 {simulated} 条，预留接口未接入 {reserved} 条。",
              "模拟响应不计入正式模型成绩；未验收不视为成功。费用未知保留 unknown。", "",
-             "## 批次与分母", "", "|批次|模式|预定|已尝试|有效验收|独立成功|端到端成功率|", "|---|---|---:|---:|---:|---:|---:|"]
+             "## 批次与分母", "", "|批次|实验编号|模式|预定|已尝试|有效验收|独立成功|独立成功率|开发与独立均通过|",
+             "|---|---|---|---:|---:|---:|---:|---:|---:|"]
     for batch in batches:
         subset = [r for r in real if r.get("batch_id") == batch["batch_id"]]
         planned = len(batch["task_ids"])
         valid = sum(r.get("resolved") is not None and (r.get("independent_tests") or {}).get("collected", 0) > 0 for r in subset)
         success = sum(r.get("resolved") is True for r in subset)
+        both = sum(r["status"] == "completed" and r.get("resolved") is True for r in subset)
         label = "模拟，未计分" if batch.get("simulated") else f"{success / planned:.1%}" if planned else "N/A"
-        lines.append(f"|{batch['batch_id']}|{batch['mode']}|{planned}|{len(subset)}|{valid}|{success}|{label}|")
+        lines.append(f"|{batch['batch_id']}|{batch.get('experiment_id') or '—'}|{batch['mode']}|{planned}|"
+                     f"{len(subset)}|{valid}|{success}|{label}|{both}|")
     if not batches:
-        lines.append("|尚无正式批次|—|0|0|0|0|N/A|")
-    lines += ["", "## 分组统计（真实运行，包含失败）", "", "|模型|模式|来源|尝试|有效验收|成功|耗时均值/中位数|调用均值|修复均值|反思均值|", "|---|---|---|---:|---:|---:|---|---:|---:|---:|"]
+        lines.append("|尚无正式批次|—|—|0|0|0|0|N/A|0|")
+    interrupted = sum(len(b.get("interrupted_run_ids", [])) for b in batches)
+    if interrupted:
+        lines += ["", f"续评前中断的 {interrupted} 条尝试保留在原始目录，未计入成绩与下列费用，可能有额外开销。"]
+    lines += ["", "## 分组统计（真实运行，包含失败）", "",
+              "|模型|模式|来源|尝试|有效验收|成功|生成及开发测试均值/中位数|验收均值|总耗时均值|调用均值|修复均值|反思均值|",
+              "|---|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|"]
     groups = sorted({(r["provider"] + "/" + r["model"], r["mode"], r["source"]) for r in real})
     for model, mode, source in groups:
         subset = [r for r in real if r["provider"] + "/" + r["model"] == model and r["mode"] == mode and r["source"] == source]
         durations = [r["duration"] for r in subset]
         lines.append(f"|{model}|{mode}|{source}|{len(subset)}|{sum(r.get('resolved') is not None and (r.get('independent_tests') or {}).get('collected', 0) > 0 for r in subset)}|"
                      f"{sum(r.get('resolved') is True for r in subset)}|{statistics.mean(durations):.2f}s / {statistics.median(durations):.2f}s|"
+                     f"{_mean_seconds(subset, 'independent_duration')}|{_mean_seconds(subset, 'total_duration')}|"
                      f"{statistics.mean(r['calls'] for r in subset):.2f}|{statistics.mean(r['repairs'] for r in subset):.2f}|"
                      f"{statistics.mean(r.get('reflections', 0) for r in subset):.2f}|")
-    lines += ["", "## 用量（真实运行）", ""]
+    types = [kind for r in real for kind in r.get("repair_types", [])]
+    unclassified = sum(r["repairs"] for r in real) - len(types)
+    lines += ["", "## 失败反馈后的修复轮次", "",
+              f"仅实现 {types.count('code')}，仅测试 {types.count('test')}，联合 {types.count('mixed')}，历史未分类 {unclassified}。",
+              "", "## 用量（真实运行）", ""]
     for field in ("input_tokens", "output_tokens", "cached_tokens", "estimated_cost_usd", "estimated_cost_cny"):
         known = [r[field] for r in real if r.get(field) is not None]
         unknown = sum(r.get(field) is None for r in real)
         lines.append(f"- {field}: 已知部分合计 {sum(known) if known else 'unknown'}；未知 {unknown} 条，未当作零。")
-    lines += ["", "## 配对比较", "", "仅配对同模型、任务指纹、清单哈希及采样/预算配置一致的 baseline 与 agent。重复实验单独按批次比较，不自动挑选最好成绩。", ""]
+    lines += ["", "## 配对比较", "", "按实验编号、实际响应模型、镜像 ID、任务指纹、清单哈希与配置配对。缺少依据时不配对。", ""]
+    by_id = {b["batch_id"]: b for b in batches}
     pairs = {}
+    incomplete = 0
     for r in real:
-        config = dict(r.get("config", {}))
-        key = (r["provider"], r["model"], r.get("task_fingerprint"), json.dumps(config, sort_keys=True),
-               next((b.get("manifest_sha256") for b in batches if b["batch_id"] == r.get("batch_id")), None))
+        batch = by_id.get(r.get("batch_id"))
+        if not batch:
+            continue
+        image = r.get("environment", {}).get("sandbox", {}).get("id")
+        if (not all((image, r.get("response_model"), r.get("task_fingerprint"), r.get("config"),
+                     batch.get("manifest_sha256"))) or batch.get("sandbox_id", image) != image):
+            incomplete += 1
+            continue
+        key = (r["provider"], r["model"], r["response_model"], image, r["task_id"], r["task_fingerprint"],
+               json.dumps(r["config"], sort_keys=True), batch["manifest_sha256"], r["experiment_id"])
         pairs.setdefault(key, {}).setdefault(r["mode"], []).append(r)
     improved = regressed = matched = ambiguous = 0
     for pair in pairs.values():
@@ -146,6 +211,7 @@ def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, ba
             improved += baseline.get("resolved") is not True and agent.get("resolved") is True
             regressed += baseline.get("resolved") is True and agent.get("resolved") is not True
     lines.append(f"配对 {matched} 组；基线未成功→Agent 成功 {improved}；反向退化 {regressed}；重复而未配对 {ambiguous} 组。")
+    lines.append(f"缺少可核对信息或环境不一致 {incomplete} 条，另有 {len(pairs) - matched - ambiguous} 组缺少匹配对照。")
     lines += ["", "## 逐任务记录", "", "|任务|模式|状态|独立验收|调用/重试/修复|费用 USD|费用 CNY|模拟|", "|---|---|---|---|---|---|---|---|"]
     for r in rows:
         resolved = "通过" if r.get("resolved") is True else "未通过" if r.get("resolved") is False else "未验证"
@@ -167,10 +233,17 @@ def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, ba
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(lines) + "\n", encoding="utf-8")
     output.with_suffix(".json").write_text(json.dumps({"runs": rows, "batches": batches, "errors": errors}, ensure_ascii=False, indent=2), encoding="utf-8")
-    columns = ["task_id", "run_id", "batch_id", "provider", "model", "response_model", "mode", "source", "status", "resolved", "calls", "retries", "repairs", "reflections", "stagnations", "duration", "input_tokens", "output_tokens", "cached_tokens", "estimated_cost_usd", "estimated_cost_cny", "simulated"]
+    columns = ["task_id", "run_id", "batch_id", "experiment_id", "provider", "model", "response_model", "mode",
+               "source", "status", "resolved", "calls", "retries", "repairs", "repair_types", "changed_source_files",
+               "reflections", "stagnations", "duration", "independent_duration", "total_duration", "input_tokens",
+               "output_tokens", "cached_tokens", "estimated_cost_usd", "estimated_cost_cny", "simulated"]
     with output.with_suffix(".csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, columns, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
-            writer.writerow({k: "unknown" if row.get(k) is None else row.get(k) for k in columns})
+            values = {k: "unknown" if row.get(k) is None else row[k] for k in columns}
+            for key in ("repair_types", "changed_source_files"):
+                if isinstance(values[key], list):
+                    values[key] = json.dumps(values[key], ensure_ascii=False)
+            writer.writerow(values)
     return len(rows), errors

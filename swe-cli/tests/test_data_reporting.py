@@ -46,10 +46,24 @@ def test_fixed_sampling_hashes_and_no_answer_leakage(tmp_path, monkeypatch):
         assert "canonical_solution" not in task.public_dict() and "test_hidden.py" not in task.initial_files
     _, created = prepare_data(one, raw)
     assert not created
+    with pytest.raises(ValueError, match="套件"):
+        prepare_data(one, raw, suite="extended")
+    # A v1 plan may have been validated against its original byte-for-byte hash.
+    legacy = {k: v for k, v in a.items() if k not in {"suite", "multifile_bug_count"}}
+    legacy["schema_version"] = 1
+    write_json(one, legacy)
+    old_hash = sha256(one)
+    restored, created = prepare_data(one)
+    assert not created and restored["suite"] == "standard" and sha256(one) == old_hash
+    extended, _ = prepare_data(one.with_name("extended.json"), raw, suite="extended")
+    assert len(extended["tasks"]) == 34 and load_manifest(one)["suite"] == "standard"
     target = manifest_file(one, a["tasks"][0]["task"])
     target.write_text("tampered")
     with pytest.raises(ValueError, match="哈希"):
         load_manifest(one)
+    with pytest.raises(ValueError, match="拒绝覆盖"):
+        prepare_data(one.with_name("different.json"), raw)
+    assert target.read_text() == "tampered"
 
 
 def test_all_custom_references_pass_and_bugs_fail_trusted_authored_checks():
@@ -155,3 +169,49 @@ def test_multifile_suite_manifest_and_report_batch_filters_and_viewer(tmp_path, 
     assert "</script><script>" not in html_text and "<\\/script>" in html_text
     with pytest.raises(ValueError, match="回环地址"):
         serve_dashboard(runs, host="0.0.0.0")
+
+
+def test_suite_and_count_must_agree_with_manifest_tasks(tmp_path):
+    manifest = tmp_path / "mf.json"
+    data, _ = prepare_data(manifest, suite="multifile")
+    for change in ({"suite": "standard"}, {"multifile_bug_count": 3}, {"schema_version": 999}):
+        write_json(manifest, {**data, **change})
+        with pytest.raises(ValueError, match="清单"):
+            load_manifest(manifest)
+
+
+def test_report_pairs_repeats_by_experiment_model_and_image_and_preserves_unknowns(tmp_path):
+    runs = tmp_path / "runs"
+    for experiment in ("one", "two", "wrong-model", "wrong-image"):
+        for mode in ("baseline", "agent"):
+            bid = f"{experiment}-{mode}"
+            run_id = f"run-{bid}"
+            is_agent = mode == "agent"
+            model = "other" if is_agent and experiment == "wrong-model" else "model"
+            image = "other" if is_agent and experiment == "wrong-image" else "image"
+            result = RunResult("bug/one", run_id, mode, "qwen", "alias", "custom", batch_id=bid,
+                               status="completed", resolved=is_agent, response_model=model, task_fingerprint="fp",
+                               environment={"sandbox": {"id": image}}, config={"max_calls": 4}, duration=1.25,
+                               independent_tests={"collected": 1, "duration": 0.25}, repairs=1, repair_types=["mixed"])
+            write_json(runs / bid / run_id / "result.json", asdict(result))
+            write_json(runs / bid / "batch.json", {"batch_id": bid, "mode": mode, "experiment_id": experiment,
+                       "manifest_sha256": "hash", "task_ids": [result.task_id], "run_ids": [run_id]})
+            write_json(runs / bid / run_id / "workspace" / "result.json", {"user_file": "ignored"})
+    output = tmp_path / "paired.md"
+    count, errors = build_report(runs, output, batches_only=True)
+    assert count == 8 and errors == []
+    text = output.read_text()
+    assert "配对 2 组" in text and "Agent 成功 2" in text and "联合 8" in text
+    assert "0.25s|1.50s" in text and "total_duration" in output.with_suffix(".csv").read_text()
+    payload = export_dashboard(runs, tmp_path / "view.html").read_text()
+    assert '"cost_cny": null' in payload and '"unknown_costs": 1' in payload
+
+
+def test_duplicate_task_does_not_inflate_batch_success(tmp_path):
+    runs = tmp_path / "runs"
+    for rid in ("first", "second"):
+        run = RunResult("a", rid, "agent", "qwen", "model", "custom", batch_id="batch", resolved=True)
+        write_json(runs / rid / "result.json", asdict(run))
+    write_json(runs / "batch.json", {"batch_id": "batch", "mode": "agent", "task_ids": ["a"]})
+    count, errors = build_report(runs, tmp_path / "report.md")
+    assert count == 1 and errors and "200.0%" not in (tmp_path / "report.md").read_text()

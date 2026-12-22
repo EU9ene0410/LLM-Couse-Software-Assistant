@@ -117,6 +117,7 @@ class ToolResult:
     passed: int = 0
     error_kind: str = ""
     truncated: bool = False
+    changed_path: str = ""
 
 
 @dataclass
@@ -178,4 +179,8 @@ class RunResult:
     batch_id: str | None = None
     task_fingerprint: str = ""
     model_backend: str = "external"
+    changed_source_files: list[str] = field(default_factory=list)
+    repair_types: list[str] = field(default_factory=list)
+    independent_duration: float | None = None
+    total_duration: float | None = None
 
