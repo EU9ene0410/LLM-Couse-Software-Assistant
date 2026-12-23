@@ -10,7 +10,7 @@
 - Typer CLI 和 pytest 已在该环境安装并验证。精确依赖记录在 `requirements.lock`。
 - 官方 HumanEval 固定提交数据已下载，清单为 20 道 HumanEval + 10 道自定义 Bug；另有 5 个开发任务。
 - DeepSeek 已真实返回响应、处理工具调用并生成代码与开发测试，详见 [接入记录](reports/deepseek-integration.json)。Qwen 仍待接入。
-- 本机未安装 Docker：容器集成、参考实现容器验证及真实生成代码执行尚未验证；**没有宿主机执行回退**。
+- 集成测试和离线实验均使用本地 Docker 镜像。沙箱不可用时停止执行候选代码。
 - 控制循环单元测试使用明确的模型和沙箱替身。模拟响应和替身测试均不构成真实模型成绩。
 
 具体覆盖和剩余项见 [实施记录](reports/implementation.md)；实际运行记录汇总见 [evaluation.md](reports/evaluation.md)。
@@ -173,6 +173,27 @@ docker image inspect swe-assistant-sandbox:local
 响应脚本在 `examples/*/responses.json`，是预先编写的固定回放，**不具备通用生成能力，不计入正式评估**。文件工具执行和 Docker 测试是真实操作，不伪造测试结果。缺少 Docker 时演示停在 `sandbox_error` 并保留已有产物，不会假装修复成功。
 
 也可通过 `--config configs/mock.toml --script 路径.json` 运行自己的离线响应脚本。脚本中的工具调用使用 `{"id":"唯一ID","name":"工具名","arguments":{...}}`；可用工具为 `list_files`、`read_file`、`write_file`、`apply_patch`、`run_tests`，格式见 `tools.py`。`apply_patch` 使用精确的 `path/old/new`，要求 old 唯一匹配。
+
+## 测试驱动修复、变异测试与消融实验
+
+从 `swe-cli/` 运行。以下示例使用本地 Docker 镜像和离线回放，需要已有的标准清单以及同一镜像下通过的 `validate-data` 记录。
+
+```bash
+../.venv/bin/swe-assistant ablate --manifest data/eval_manifest.json --mutants 3
+```
+
+默认使用 [二分查找回放](examples/buggy_search/ablation.json)，只运行脚本覆盖的任务。`--replay` 可指定同格式的 JSON，每个任务 ID 下须包含四组响应数组。组间使用相同的任务顺序、模型配置和沙箱镜像，每次运行使用独立工作区。
+
+|模式|交付方式|模型可见测试反馈|结构化反思提示|
+|---|---|---|---|
+|`baseline`|单次生成完整 JSON|无|无|
+|`tools`|多轮工具操作，提交后由控制器测试|无|无|
+|`feedback`|多轮工具操作和有限修复|有|无|
+|`agent`|多轮工具操作和有限修复|有|有|
+
+- `fix --tdd` 和 `evaluate --tdd` 仅在 `feedback`、`agent` 下启用，生成任务不受影响。新增测试必须在原始实现上实际运行并失败。控制器随后冻结测试，下一轮才允许修改实现。修复后必须在同一组测试中通过原失败用例，且不能跳过用例。`result.json` 中的 `tdd` 保存用例 ID、测试摘要和状态。离线试用 `fix --tdd` 时，可将上方回放里 `bug/binary_search` 的 `agent` 数组单独保存为响应脚本，配合 `--config configs/mock.toml --script <脚本>` 使用。
+- `evaluate` 和 `ablate` 的 `--mutants N` 默认为 0，最多每题 20 个。也可对已交付工作区运行 `mutate --manifest data/eval_manifest.json --task-id bug/binary_search --workspace <工作区> --limit 3`。该命令不调用模型。新增的 `test_*.py` 或 `*_test.py` 必须在参考实现上全部通过。评估器对参考实现做单处 AST 修改，分别在独立容器内运行隐藏测试和新增测试。检出率为检出数除以检出与存活数之和。隐藏测试未检出、超时、收集异常、跳过及沙箱错误均排除，无有效样本时记为 `null`。
+- 四组实验固定关闭 `--tdd`，避免不同组采用不同修复要求。记录和报告位于 `runs/ablation-<实验编号>/`，包括 `ablation.json` 和 `comparison.md/.json/.csv`。模拟记录只用于验证流程。真实模型消融需显式提供云端配置和 `--online`，会产生 API 费用。原有 `fix` 和 `evaluate` 仍默认使用云端配置。
 
 ## 固定数据与正式评估
 

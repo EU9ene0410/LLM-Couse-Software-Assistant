@@ -1,0 +1,116 @@
+{
+  "bug/binary_search": {
+    "baseline": [
+      {
+        "content": "{\"files\":{\"solution.py\":\"def binary_search(items, target):\\n    lo, hi = 0, len(items) - 1\\n    while lo <= hi:\\n        mid = (lo + hi) // 2\\n        if items[mid] == target:\\n            return mid\\n        if items[mid] < target:\\n            lo = mid + 1\\n        else:\\n            hi = mid - 1\\n    return -1\\n\",\"tests/test_regression.py\":\"from solution import binary_search\\n\\n\\ndef test_singleton():\\n    assert binary_search([7], 7) == 0\\n\"}}"
+      }
+    ],
+    "tools": [
+      {
+        "tool_calls": [
+          {
+            "id": "regression",
+            "name": "write_file",
+            "arguments": {
+              "path": "tests/test_regression.py",
+              "content": "from solution import binary_search\n\n\ndef test_singleton():\n    assert binary_search([7], 7) == 0\n"
+            }
+          },
+          {
+            "id": "fix",
+            "name": "apply_patch",
+            "arguments": {
+              "path": "solution.py",
+              "old": "while lo < hi:",
+              "new": "while lo <= hi:"
+            }
+          }
+        ]
+      },
+      {
+        "content": "已修改二分查找的循环条件并添加单元素用例。"
+      }
+    ],
+    "feedback": [
+      {
+        "tool_calls": [
+          {
+            "id": "regression",
+            "name": "write_file",
+            "arguments": {
+              "path": "tests/test_regression.py",
+              "content": "from solution import binary_search\n\n\ndef test_singleton():\n    assert binary_search([7], 7) == 0\n"
+            }
+          },
+          {
+            "id": "before",
+            "name": "run_tests",
+            "arguments": {}
+          }
+        ]
+      },
+      {
+        "tool_calls": [
+          {
+            "id": "fix",
+            "name": "apply_patch",
+            "arguments": {
+              "path": "solution.py",
+              "old": "while lo < hi:",
+              "new": "while lo <= hi:"
+            }
+          },
+          {
+            "id": "after",
+            "name": "run_tests",
+            "arguments": {}
+          }
+        ]
+      },
+      {
+        "content": "已修改二分查找的循环条件并添加单元素用例。"
+      }
+    ],
+    "agent": [
+      {
+        "tool_calls": [
+          {
+            "id": "regression",
+            "name": "write_file",
+            "arguments": {
+              "path": "tests/test_regression.py",
+              "content": "from solution import binary_search\n\n\ndef test_singleton():\n    assert binary_search([7], 7) == 0\n"
+            }
+          },
+          {
+            "id": "before",
+            "name": "run_tests",
+            "arguments": {}
+          }
+        ]
+      },
+      {
+        "content": "[现象] 单元素列表命中时返回 -1。\n[根因] 左右端点相遇后没有检查最后一个候选。\n[假设] 将循环条件改为 lo <= hi 并重测单元素用例。",
+        "tool_calls": [
+          {
+            "id": "fix",
+            "name": "apply_patch",
+            "arguments": {
+              "path": "solution.py",
+              "old": "while lo < hi:",
+              "new": "while lo <= hi:"
+            }
+          },
+          {
+            "id": "after",
+            "name": "run_tests",
+            "arguments": {}
+          }
+        ]
+      },
+      {
+        "content": "已修改二分查找的循环条件并添加单元素用例。"
+      }
+    ]
+  }
+}

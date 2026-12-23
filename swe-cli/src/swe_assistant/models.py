@@ -118,6 +118,8 @@ class ToolResult:
     error_kind: str = ""
     truncated: bool = False
     changed_path: str = ""
+    failed_ids: list[str] = field(default_factory=list)
+    passed_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -183,4 +185,6 @@ class RunResult:
     repair_types: list[str] = field(default_factory=list)
     independent_duration: float | None = None
     total_duration: float | None = None
+    tdd: dict | None = None
+    mutation: dict | None = None
 

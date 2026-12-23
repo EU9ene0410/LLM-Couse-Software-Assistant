@@ -98,6 +98,16 @@ def is_test(relative: str) -> bool:
     return "tests" in p.parts or p.name.startswith("test_") or p.name.endswith("_test.py")
 
 
+def is_test_module(relative: str) -> bool:
+    name = PurePosixPath(relative).name
+    return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
+
+
+def added_tests(initial, current):
+    original = {_path_key(path) for path in initial}
+    return {p: text for p, text in current.items() if is_test_module(p) and _path_key(p) not in original}
+
+
 def changed_sources(initial: dict[str, str], current: dict[str, str]) -> list[str]:
     """Ignore test-only edits, whitespace and comments when checking a Python fix."""
     changed = []
@@ -164,7 +174,10 @@ class FileTools:
 
     def initialize(self, files: dict[str, str]):
         self.write_files(files)
-        self._protected = {_path_key(path) for path in files if is_test(path)}
+        self.protect_tests(files)
+
+    def protect_tests(self, files):
+        self._protected.update(_path_key(path) for path in files if is_test(path))
 
     def write(self, relative: str, content: str) -> str:
         changes = self.write_files({relative: content})
@@ -320,6 +333,9 @@ class FileTools:
 
     def history_message(self, result):
         payload = asdict(result)
+        # Detailed node IDs are for verification and the local audit log.
+        payload.pop("failed_ids")
+        payload.pop("passed_ids")
         if result.exit_code is not None:
             for field, half in (("stdout", 4000), ("stderr", 2000)):
                 text = payload.get(field) or ""

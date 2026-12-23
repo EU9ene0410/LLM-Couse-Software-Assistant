@@ -139,6 +139,48 @@ def _mean_seconds(rows, field):
     return "unknown" if None in values else f"{statistics.mean(values):.2f}s"
 
 
+def _quality(rows):
+    summaries = []
+    groups = {}
+    for row in rows:
+        if row.get("tdd") or row.get("mutation"):
+            key = (row.get("batch_id"), row["provider"], row["model"], row["mode"], row["simulated"])
+            groups.setdefault(key, []).append(row)
+    for (batch, provider, model, mode, simulated), subset in groups.items():
+        gates = [r["tdd"] for r in subset if r.get("tdd")]
+        mutations = [r["mutation"] for r in subset if r.get("mutation")]
+        killed = sum(m["killed"] for m in mutations)
+        valid = sum(m["valid"] for m in mutations)
+        summaries.append({
+            "batch_id": batch, "provider": provider, "model": model, "mode": mode, "simulated": simulated,
+            "tdd_attempted": len(gates), "reproduced": sum(bool(g["failed_ids"]) for g in gates),
+            "verified": sum(g["state"] == "verified" for g in gates),
+            "mutation_attempted": len(mutations), "unscored": sum(m["score"] is None for m in mutations),
+            "killed": killed, "valid": valid, "excluded": sum(m["excluded"] for m in mutations),
+            "score": killed / valid if valid else None,
+        })
+    return summaries
+
+
+def _comparison(pairs, left, right):
+    improved = regressed = matched = ambiguous = 0
+    for pair in pairs.values():
+        if left not in pair or right not in pair:
+            continue
+        if len(pair[left]) != 1 or len(pair[right]) != 1:
+            ambiguous += 1
+            continue
+        before, after = pair[left][0].get("resolved"), pair[right][0].get("resolved")
+        if before is None or after is None:
+            continue
+        matched += 1
+        improved += not before and after
+        regressed += before and not after
+    return {"left": left, "right": right, "matched": matched, "improved": improved,
+            "regressed": regressed, "ambiguous": ambiguous,
+            "delta": (improved - regressed) / matched if matched else None}
+
+
 def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, batch_ids: list[str] | None = None):
     rows, batches, errors = selected_runs(runs_dir, batches_only, batch_ids)
     real = [r for r in rows if not r["simulated"] and r.get("model_backend") != "reserved"]
@@ -150,7 +192,8 @@ def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, ba
              "## 批次与分母", "", "|批次|实验编号|模式|预定|已尝试|有效验收|独立成功|独立成功率|开发与独立均通过|",
              "|---|---|---|---:|---:|---:|---:|---:|---:|"]
     for batch in batches:
-        subset = [r for r in real if r.get("batch_id") == batch["batch_id"]]
+        population = [r for r in rows if r["simulated"]] if batch.get("simulated") else real
+        subset = [r for r in population if r.get("batch_id") == batch["batch_id"]]
         planned = len(batch["task_ids"])
         valid = sum(r.get("resolved") is not None and (r.get("independent_tests") or {}).get("collected", 0) > 0 for r in subset)
         success = sum(r.get("resolved") is True for r in subset)
@@ -184,7 +227,18 @@ def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, ba
         known = [r[field] for r in real if r.get(field) is not None]
         unknown = sum(r.get(field) is None for r in real)
         lines.append(f"- {field}: 已知部分合计 {sum(known) if known else 'unknown'}；未知 {unknown} 条，未当作零。")
-    lines += ["", "## 配对比较", "", "按实验编号、实际响应模型、镜像 ID、任务指纹、清单哈希与配置配对。缺少依据时不配对。", ""]
+    quality = _quality(rows)
+    if quality:
+        lines += ["", "## 测试驱动修复与变异测试", "",
+                  "检出率按检出数除以有效变异体总数计算。无有效变异体时保留 N/A。模拟行仅供检查流程。", "",
+                  "|批次|模式|类型|复现/验证/启用|检出/有效|排除|检出率|无分数任务/已评测|",
+                  "|---|---|---|---:|---:|---:|---:|---:|"]
+        for q in quality:
+            rate = f"{q['score']:.1%}" if q["score"] is not None else "N/A"
+            lines.append(f"|{q['batch_id'] or '单次运行'}|{q['mode']}|{'离线模拟' if q['simulated'] else '真实'}|"
+                         f"{q['reproduced']}/{q['verified']}/{q['tdd_attempted']}|{q['killed']}/{q['valid']}|"
+                         f"{q['excluded']}|{rate}|{q['unscored']}/{q['mutation_attempted']}|")
+    lines += ["", "## 配对比较", "", "按实验编号、实际响应模型、镜像 ID、任务指纹、清单哈希与配置配对。只比较两侧均有验收结论的真实运行。", ""]
     by_id = {b["batch_id"]: b for b in batches}
     pairs = {}
     incomplete = 0
@@ -198,20 +252,19 @@ def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, ba
             incomplete += 1
             continue
         key = (r["provider"], r["model"], r["response_model"], image, r["task_id"], r["task_fingerprint"],
-               json.dumps(r["config"], sort_keys=True), batch["manifest_sha256"], r["experiment_id"])
+               json.dumps(r["config"], sort_keys=True), batch["manifest_sha256"], r["experiment_id"],
+               batch.get("tdd", False), batch.get("mutants", 0))
         pairs.setdefault(key, {}).setdefault(r["mode"], []).append(r)
-    improved = regressed = matched = ambiguous = 0
-    for pair in pairs.values():
-        if "baseline" in pair and "agent" in pair:
-            if len(pair["baseline"]) != 1 or len(pair["agent"]) != 1:
-                ambiguous += 1
-                continue
-            baseline, agent = pair["baseline"][0], pair["agent"][0]
-            matched += 1
-            improved += baseline.get("resolved") is not True and agent.get("resolved") is True
-            regressed += baseline.get("resolved") is True and agent.get("resolved") is not True
-    lines.append(f"配对 {matched} 组；基线未成功→Agent 成功 {improved}；反向退化 {regressed}；重复而未配对 {ambiguous} 组。")
-    lines.append(f"缺少可核对信息或环境不一致 {incomplete} 条，另有 {len(pairs) - matched - ambiguous} 组缺少匹配对照。")
+    contrasts = [("baseline", "agent"), ("baseline", "tools"), ("tools", "feedback"), ("feedback", "agent")]
+    comparisons = [_comparison(pairs, left, right) for left, right in contrasts]
+    overall = comparisons[0]
+    lines.append(f"基线与 Agent 配对 {overall['matched']} 组，其中基线未成功→Agent 成功 {overall['improved']} 组。"
+                 f"缺少可核对信息或环境不一致 {incomplete} 条。")
+    lines += ["", "|对照|配对|改善|退化|重复未配对|成功率变化|", "|---|---:|---:|---:|---:|---:|"]
+    for item in comparisons:
+        delta = f"{item['delta'] * 100:+.1f} 个百分点" if item["delta"] is not None else "N/A"
+        lines.append(f"|{item['left']} → {item['right']}|{item['matched']}|{item['improved']}|"
+                     f"{item['regressed']}|{item['ambiguous']}|{delta}|")
     lines += ["", "## 逐任务记录", "", "|任务|模式|状态|独立验收|调用/重试/修复|费用 USD|费用 CNY|模拟|", "|---|---|---|---|---|---|---|---|"]
     for r in rows:
         resolved = "通过" if r.get("resolved") is True else "未通过" if r.get("resolved") is False else "未验证"
@@ -232,16 +285,23 @@ def build_report(runs_dir: Path, output: Path, *, batches_only: bool = False, ba
         lines += ["", "## 损坏或无法读取的记录（未静默丢弃）", "", *[f"- {e}" for e in errors]]
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    output.with_suffix(".json").write_text(json.dumps({"runs": rows, "batches": batches, "errors": errors}, ensure_ascii=False, indent=2), encoding="utf-8")
+    data = {"runs": rows, "batches": batches, "errors": errors, "quality": quality, "comparisons": comparisons}
+    output.with_suffix(".json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     columns = ["task_id", "run_id", "batch_id", "experiment_id", "provider", "model", "response_model", "mode",
                "source", "status", "resolved", "calls", "retries", "repairs", "repair_types", "changed_source_files",
                "reflections", "stagnations", "duration", "independent_duration", "total_duration", "input_tokens",
-               "output_tokens", "cached_tokens", "estimated_cost_usd", "estimated_cost_cny", "simulated"]
+               "output_tokens", "cached_tokens", "estimated_cost_usd", "estimated_cost_cny", "simulated",
+               "tdd_state", "mutation_status", "mutation_killed", "mutation_valid", "mutation_score", "mutation_duration"]
     with output.with_suffix(".csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, columns, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
             values = {k: "unknown" if row.get(k) is None else row[k] for k in columns}
+            values["tdd_state"] = (row.get("tdd") or {}).get("state", "disabled")
+            for key in ("status", "killed", "valid", "score", "duration"):
+                value = (row.get("mutation") or {}).get(key)
+                if value is not None:
+                    values["mutation_" + key] = value
             for key in ("repair_types", "changed_source_files"):
                 if isinstance(values[key], list):
                     values[key] = json.dumps(values[key], ensure_ascii=False)

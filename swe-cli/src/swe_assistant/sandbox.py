@@ -24,6 +24,9 @@ class Counts:
     collected = 0
     passed = 0
     failed = 0
+    passed_ids = []
+    failed_ids = []
+    id_bytes = 0
     def pytest_collection_finish(self, session):
         self.collected = len(session.items)
     def pytest_runtest_logreport(self, report):
@@ -31,11 +34,18 @@ class Counts:
             self.failed += 1
         elif report.when == "call" and report.passed:
             self.passed += 1
+        # Only test-body outcomes provide evidence. Collection/setup errors do not.
+        if report.when == "call" and (report.failed or report.passed):
+            size = len(json.dumps(report.nodeid)) + 2
+            if self.id_bytes + size <= 12000:
+                self.id_bytes += size
+                (self.failed_ids if report.failed else self.passed_ids).append(report.nodeid)
 counts = Counts()
 code = pytest.main(["-q", "--noconftest", "-c", "/harness/pytest.ini",
     "--rootdir", tests, "--import-mode=importlib", "-p", "no:cacheprovider", tests], plugins=[counts])
 print("\\nSWE_RESULT_" + nonce + "=" + json.dumps({"exit_code": int(code),
     "collected": counts.collected, "passed": counts.passed, "failed": counts.failed,
+    "failed_ids": counts.failed_ids, "passed_ids": counts.passed_ids,
     "python": sys.version, "pytest": pytest.__version__}), flush=True)
 sys.exit(int(code))
 '''
@@ -193,6 +203,8 @@ class DockerSandbox:
                 kind = ("timeout" if timed_out else "sandbox_error" if process.returncode in {125, 126, 127} or summary is None
                         else "zero_tests" if collected == 0 else "" if success else "failed_tests")
                 return ToolResult("", success, stdout, stderr, process.returncode, time.monotonic() - started,
-                                  timed_out, collected, passed, kind, length > 32000 or err_len > 8000)
+                                  timed_out, collected, passed, kind, length > 32000 or err_len > 8000,
+                                  failed_ids=summary.get("failed_ids", []) if summary else [],
+                                  passed_ids=summary.get("passed_ids", []) if summary else [])
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return ToolResult("", False, stderr=str(exc)[:4000], duration=time.monotonic() - started, error_kind="sandbox_error")

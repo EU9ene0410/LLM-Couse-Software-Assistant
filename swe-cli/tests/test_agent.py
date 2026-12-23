@@ -35,14 +35,113 @@ class CaptureModel(ScriptedModel):
     def __init__(self, responses):
         super().__init__(responses)
         self.messages = []
+        self.schemas = []
 
     def complete(self, messages, tools, **kwargs):
         self.messages.append(deepcopy(messages))
+        self.schemas.append([tool["function"]["name"] for tool in tools])
         return super().complete(messages, tools, **kwargs)
 
 
 def task():
     return Task("unit/fix", "fix", "修复 f()", initial_files={"solution.py": "def f():\n    return 0\n"})
+
+
+REGRESSION = "tests/test_regression.py::test_f"
+NEW_TEST = call("new", "write_file", path="tests/test_regression.py",
+                content="from solution import f\n\ndef test_f(): assert f() == 1\n")
+FIX = call("fix", "apply_patch", path="solution.py", old="return 0", new="return 1")
+RED = ToolResult("", False, stdout="development_failure", exit_code=1, collected=1,
+                 error_kind="failed_tests", failed_ids=[REGRESSION])
+GREEN = ToolResult("", True, exit_code=0, collected=1, passed=1, passed_ids=[REGRESSION])
+
+
+def test_tdd_blocks_early_and_same_turn_edits_then_freezes_test(tmp_path):
+    model = CaptureModel([
+        response({**FIX, "id": "early"}, NEW_TEST, call("red", "run_tests"), {**FIX, "id": "same"}),
+        response(call("rewrite", "write_file", path="tests/test_regression.py", content=""),
+                 call("extra", "write_file", path="test_bypass.py", content=""), FIX, call("green", "run_tests")),
+        response(content="完成"),
+    ])
+    sandbox = FakeSandbox([RED, GREEN])
+    result, directory = Agent(AgentConfig(provider="mock"), model, sandbox, tmp_path).run(task(), tdd=True)
+    assert result.status == "completed" and result.tdd["state"] == "verified"
+    assert result.tdd["failed_ids"] == [REGRESSION] and result.tdd["red_turn"] == 1
+    assert result.repairs == 1 and result.repair_types == ["code"]
+    events = [json.loads(line) for line in (directory / "events.jsonl").read_text().splitlines()]
+    denied = [e["call_id"] for e in events if e.get("error_kind") == "policy"]
+    assert denied == ["early", "same", "rewrite", "extra"]
+    assert [e["state"] for e in events if e["event"] == "regression_check"] == ["reproduced", "verified"]
+    assert (directory / "workspace/tests/test_regression.py").read_text() == NEW_TEST["arguments"]["content"]
+    assert len(sandbox.requests) == 2
+
+
+@pytest.mark.parametrize("outcome", [
+    GREEN,
+    ToolResult("", False, exit_code=2, collected=1, error_kind="failed_tests", failed_ids=[REGRESSION]),
+    ToolResult("", False, exit_code=1, collected=1, error_kind="failed_tests"),
+    ToolResult("", False, exit_code=1, collected=1, error_kind="timeout", timed_out=True),
+    ToolResult("", False, exit_code=1, collected=1, error_kind="failed_tests", failed_ids=["test_old.py::test_f"]),
+])
+def test_tdd_rejects_wrong_failure_before_repair(tmp_path, outcome):
+    initial = task()
+    initial.initial_files["test_old.py"] = "def test_f(): assert False"
+    model = ScriptedModel([response(NEW_TEST, call("red", "run_tests")), response(FIX), response(), response()])
+    sandbox = FakeSandbox([outcome])
+    result, directory = Agent(AgentConfig(provider="mock"), model, sandbox, tmp_path).run(initial, tdd=True)
+    assert result.status == "not_reproduced" and result.tdd["state"] == "awaiting_failure"
+    assert result.changed_source_files == [] and result.repairs == 0
+    independent_evaluation(result, directory, sandbox, {"test_hidden.py": "hidden"}, 10)
+    assert result.resolved is False and len(sandbox.requests) == 1
+
+
+@pytest.mark.parametrize("final", [
+    ToolResult("", True, exit_code=0, collected=1, passed=1, passed_ids=["other.py::test_f"]),
+    ToolResult("", True, exit_code=0, collected=2, passed=1, passed_ids=[REGRESSION]),
+])
+def test_tdd_requires_original_case_to_pass_without_skips(tmp_path, final):
+    model = ScriptedModel([response(NEW_TEST, call("red", "run_tests")), response(FIX), response(), response()])
+    agent = Agent(AgentConfig(provider="mock"), model, FakeSandbox([RED, final]), tmp_path)
+    result, _ = agent.run(task(), tdd=True)
+    assert result.status != "completed" and result.tdd["state"] == "reproduced"
+
+
+def test_tdd_invalidates_green_after_later_change(tmp_path):
+    model = ScriptedModel([response(NEW_TEST, call("red", "run_tests")), response(FIX, call("green", "run_tests")),
+                           response(call("edit", "write_file", path="solution.py", content="def f(): return 2")),
+                           response(), response()])
+    agent = Agent(AgentConfig(provider="mock"), model, FakeSandbox([RED, GREEN, RED]), tmp_path)
+    result, _ = agent.run(task(), tdd=True)
+    assert result.test_runs == 3 and result.tdd["state"] == "reproduced"
+
+
+def test_tools_arm_hides_feedback_even_when_requested_by_model(tmp_path):
+    model = CaptureModel([response(FIX, call("forged", "run_tests")), response(), response()])
+    sandbox = FakeSandbox([RED])
+    agent = Agent(AgentConfig(provider="mock"), model, sandbox, tmp_path)
+    result, _ = agent.run(task(), "tools")
+    assert result.calls == 2 and result.status == "failed_tests" and result.repairs == 0
+    assert len(sandbox.requests) == result.test_runs == 1
+    assert all("run_tests" not in names and "apply_patch" in names for names in model.schemas)
+    assert "development_failure" not in str(model.messages) and "policy" in str(model.messages)
+
+
+@pytest.mark.parametrize("mode", ["baseline", "tools"])
+def test_tdd_requires_test_feedback(tmp_path, mode):
+    with pytest.raises(ValueError, match="feedback"):
+        Agent(AgentConfig(provider="mock"), None, None, tmp_path).run(task(), mode, tdd=True)
+
+
+@pytest.mark.parametrize("mode,expected", [("feedback", 0), ("agent", 1)])
+def test_feedback_and_reflection_are_separate(tmp_path, mode, expected):
+    model = CaptureModel([response(NEW_TEST, call("red", "run_tests")),
+                          response(FIX, call("green", "run_tests"), content="[现象] 失败\n[根因] 常量\n[假设] 修改"),
+                          response()])
+    result, _ = Agent(AgentConfig(provider="mock"), model, FakeSandbox([RED, GREEN]), tmp_path).run(task(), mode)
+    assert result.status == "completed" and result.reflections == expected
+    assert all("run_tests" in names for names in model.schemas)
+    assert "development_failure" in str(model.messages[1])
+    assert ("[根因]" in str(model.messages[1])) == bool(expected)
 
 
 def run(tmp_path, rows, sandbox=None, **settings):

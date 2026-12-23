@@ -13,6 +13,7 @@ import uuid
 import typer
 
 from .config import load_config
+from .experiments import select_arm
 from .models import Task
 from .providers import create_model
 from .tools import project_files
@@ -102,8 +103,7 @@ def prompt_for_credential(settings):
 
 
 def run_interactive(*, config: Path, runs_dir: Path, script: Path | None, mode: str, task_runner) -> int:
-    if mode not in {"agent", "baseline"}:
-        raise ValueError("--mode 必须为 agent 或 baseline")
+    select_arm(mode)
     settings = load_config(config)
     backend = create_model(settings, script)
     typer.echo("AI 软件开发助手 · 交互模式")

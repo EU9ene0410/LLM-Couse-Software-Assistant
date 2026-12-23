@@ -21,7 +21,8 @@ def _load_run_details(runs_dir: Path, run_id: str) -> tuple[list[dict], str]:
                         ev = json.loads(line)
                     except ValueError:
                         continue
-                    if ev.get("event") in {"reflection", "stagnation_detected", "tool_call", "tool_result", "independent_evaluation", "finished"}:
+                    if ev.get("event") in {"reflection", "stagnation_detected", "tool_call", "tool_result",
+                                           "regression_check", "mutation_evaluation", "independent_evaluation", "finished"}:
                         if ev.get("event") == "tool_result":
                             ev = {k: (v[:800] + "..." if isinstance(v, str) and len(v) > 800 else v) for k, v in ev.items()}
                         events.append(ev)
@@ -47,7 +48,9 @@ def render_dashboard_html(runs_dir: Path, *, batches_only: bool = False, batch_i
     summary_cards = []
     for batch in batches:
         bid = batch.get("batch_id", "")
-        subset = [r for r in real if r.get("batch_id") == bid]
+        simulated = bool(batch.get("simulated"))
+        population = [r for r in enriched if r.get("simulated")] if simulated else real
+        subset = [r for r in population if r.get("batch_id") == bid]
         planned = len(batch.get("task_ids") or [])
         solved = sum(r.get("resolved") is True for r in subset)
         rate = (solved / planned * 100.0) if planned and not batch.get("simulated") else 0.0
@@ -55,6 +58,7 @@ def render_dashboard_html(runs_dir: Path, *, batches_only: bool = False, batch_i
         reflections = sum(r.get("reflections", 0) for r in subset)
         summary_cards.append({
             "batch_id": bid[:12],
+            "simulated": simulated,
             "mode": batch.get("mode", ""),
             "model": f"{batch.get('provider', '')}/{batch.get('model', '')}",
             "planned": planned,
@@ -113,7 +117,7 @@ def render_dashboard_html(runs_dir: Path, *, batches_only: bool = False, batch_i
   <div class="layout">
     <div class="card">
       <div class="filter-bar">
-        <select id="modeFilter"><option value="">全部模式</option><option value="agent">agent</option><option value="baseline">baseline</option></select>
+        <select id="modeFilter"><option value="">全部模式</option><option>baseline</option><option>tools</option><option>feedback</option><option>agent</option></select>
         <input id="searchBox" placeholder="按任务 ID 筛选..." style="flex:1">
       </div>
       <div class="run-list" id="runList"></div>
@@ -127,7 +131,7 @@ function esc(s) {{
   return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }}
 document.getElementById("meta").textContent =
-  `生成时间(UTC): ${{DATA.generated_at}} | 运行记录: ${{DATA.runs.length}} 条 | 正式批次: ${{DATA.batches.length}} 个`;
+  `生成时间(UTC): ${{DATA.generated_at}} | 运行记录: ${{DATA.runs.length}} 条 | 实验批次: ${{DATA.batches.length}} 个`;
 
 const batchBox = document.getElementById("batches");
 if (!DATA.batches.length) {{
@@ -137,8 +141,8 @@ if (!DATA.batches.length) {{
     <div class="card">
       <div style="display:flex;justify-content:space-between"><strong>${{esc(b.mode.toUpperCase())}}</strong><span style="color:#59636e;font-size:12px">${{esc(b.batch_id)}}</span></div>
       <div style="font-size:13px;color:#59636e;margin:4px 0">${{esc(b.model)}}</div>
-      <div style="font-size:20px;font-weight:700;margin-top:4px">${{b.solved}} / ${{b.planned}} <span style="font-size:14px;color:#0969da">(${{b.rate}}%)</span></div>
-      <div class="bar-bg"><div class="bar-fill" style="width:${{Math.min(100, b.rate)}}%"></div></div>
+      <div style="font-size:20px;font-weight:700;margin-top:4px">${{b.solved}} / ${{b.planned}} <span style="font-size:14px;color:#0969da">${{b.simulated ? "离线模拟，未计分" : "(" + b.rate + "%)"}}</span></div>
+      <div class="bar-bg" ${{b.simulated ? "hidden" : ""}}><div class="bar-fill" style="width:${{Math.min(100, b.rate)}}%"></div></div>
       <div style="font-size:12px;color:#59636e;margin-top:8px">反思次数: ${{b.reflections}} | 估算费用: ${{b.cost_cny == null ? "unknown" : "¥" + b.cost_cny}}（未知 ${{b.unknown_costs}} 条）</div>
     </div>`).join("");
 }}
@@ -185,6 +189,13 @@ function selectRun(id) {{
     }}
     if (e.event === "tool_result") {{
       return `<div class="ev">结果 ok=${{e.ok}} ${{e.collected ? `收集=${{e.collected}} 通过=${{e.passed}}` : ""}} ${{e.error_kind ? `错误=${{esc(e.error_kind)}}` : ""}}</div>`;
+    }}
+    if (e.event === "regression_check") {{
+      return `<div class="ev"><strong>回归测试 ${{esc(e.state)}}</strong> ${{esc(e.failed_ids.join(", "))}}</div>`;
+    }}
+    if (e.event === "mutation_evaluation") {{
+      const score = e.score == null ? "无法计分" : (100 * e.score).toFixed(1) + "%";
+      return `<div class="ev"><strong>变异测试 ${{score}}</strong> 检出 ${{esc(e.killed)}} / ${{esc(e.valid)}}，排除 ${{esc(e.excluded)}}（${{esc(e.status)}}）</div>`;
     }}
     if (e.event === "independent_evaluation") {{
       return `<div class="ev"><strong>独立隐藏验收: resolved=${{e.resolved}}</strong></div>`;

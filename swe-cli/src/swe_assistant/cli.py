@@ -10,12 +10,15 @@ import warnings
 
 import typer
 
+from .ablation import run_ablation
 from .agent import Agent
 from .config import load_config
 from .credentials import load_credential, save_credential, delete_credential
 from .datasets import MANIFEST_NAMES, prepare_data, load_manifest, load_development_tasks
 from .evaluator import evaluate as evaluate_batch, validate_data as validate_dataset
+from .experiments import ARMS, select_arm
 from .models import Task, ModelError
+from .mutation import MAX_MUTANTS, evaluate_mutations
 from .costs import estimate_cny
 from .interactive import run_interactive
 from .providers import create_model
@@ -27,6 +30,7 @@ from .viewer import export_dashboard, serve_dashboard
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 ASSETS = SOURCE_ROOT if (SOURCE_ROOT / "pyproject.toml").exists() else Path(sys.prefix) / "share/swe-assistant"
 ROOT = SOURCE_ROOT if (SOURCE_ROOT / "pyproject.toml").exists() else Path.cwd() / "swe-assistant-workspace"
+MODE_HELP = " / ".join(ARMS)
 app = typer.Typer(help="AI 软件开发助手：代码生成、Bug 修复、隔离测试和批量评估。无参数启动进入交互模式。",
                   no_args_is_help=False, invoke_without_command=True, pretty_exceptions_enable=False)
 
@@ -35,13 +39,16 @@ def progress(text):
     typer.echo(text)
 
 
-def run_task(task, config, runs_dir, script, mode):
+def run_task(task, config, runs_dir, script, mode, *, tdd=False):
+    select_arm(mode, tdd)
     settings = load_config(config)
     model = create_model(settings, script)
-    result, directory = Agent(settings, model, DockerSandbox(settings.docker_image), runs_dir, progress).run(task, mode)
+    result, directory = Agent(settings, model, DockerSandbox(settings.docker_image), runs_dir, progress).run(task, mode, tdd=tdd)
     typer.echo(f"任务状态：{result.status}\n结束原因：{result.stop_reason}")
     if result.dev_tests:
         typer.echo(f"开发测试：收集 {result.dev_tests.get('collected', 0)}，通过 {result.dev_tests.get('passed', 0)}")
+    if result.tdd:
+        typer.echo(f"测试驱动修复 {result.tdd['state']}，新增失败用例 {len(result.tdd['failed_ids'])} 个")
     if result.input_tokens is not None or result.output_tokens is not None:
         typer.echo(f"Token：输入 {result.input_tokens}，输出 {result.output_tokens}，缓存命中 {result.cached_tokens}")
     if result.estimated_cost_cny is not None:
@@ -65,7 +72,7 @@ def entry(ctx: typer.Context):
 def interactive(config: Path = typer.Option(ASSETS / "configs/deepseek.toml", help="模型 TOML 配置"),
                 runs_dir: Path = typer.Option(ROOT / "runs", help="任务运行记录目录"),
                 script: Path | None = typer.Option(None, help="仅 mock：离线响应 JSON"),
-                mode: str = typer.Option("agent", help="agent 或 baseline")):
+                mode: str = typer.Option("agent", help=MODE_HELP)):
     """持续接收开发需求，完成任务后返回菜单；exit 或 0 退出。"""
     raise typer.Exit(run_interactive(config=config, runs_dir=runs_dir, script=script, mode=mode, task_runner=run_task))
 
@@ -140,7 +147,7 @@ def generate(task_file: Path = typer.Option(..., exists=True, dir_okay=False, he
              config: Path = typer.Option(ASSETS / "configs/deepseek.toml"),
              runs_dir: Path = typer.Option(ROOT / "runs"),
              script: Path | None = typer.Option(None, help="仅 mock：离线模型响应 JSON"),
-             mode: str = typer.Option("agent", help="agent 或 baseline"),
+             mode: str = typer.Option("agent", help=MODE_HELP),
              entry_point: str = typer.Option("", help="可选入口函数名")):
     """从需求生成代码与开发测试。"""
     task = Task("generate/" + task_file.parent.name + "/" + uuid.uuid4().hex[:8], "generate",
@@ -156,14 +163,15 @@ def fix(project: Path = typer.Option(..., exists=True, file_okay=False),
         runs_dir: Path = typer.Option(ROOT / "runs"),
         error: str = typer.Option("", help="已有的错误信息"),
         script: Path | None = typer.Option(None),
-        mode: str = typer.Option("agent")):
+        mode: str = typer.Option("agent", help=MODE_HELP),
+        tdd: bool = typer.Option(False, "--tdd", help="先用新增测试复现，再修改实现并验证相同用例")):
     """复制输入项目后修复，保留原项目与修改补丁。"""
     requirement = task_file.read_text(encoding="utf-8")
     if error:
         requirement += "\n用户提供的错误信息：\n" + error
     task = Task("fix/" + project.name + "/" + uuid.uuid4().hex[:8], "fix", requirement,
                 initial_files=project_files(project))
-    result, _ = run_task(task, config, runs_dir, script, mode)
+    result, _ = run_task(task, config, runs_dir, script, mode, tdd=tdd)
     raise typer.Exit(task_exit_code(result))
 
 
@@ -190,16 +198,25 @@ def validate_data_command(manifest: Path = typer.Option(ROOT / "data/eval_manife
     raise typer.Exit(0 if outcome["valid"] else 1)
 
 
+def _require_live(settings):
+    if not getattr(create_model(settings), "ready", False):
+        raise ValueError("云端接口尚未接入，未启动实验")
+    key = load_credential(settings.api_key_env)
+    if not key or any(c.isspace() for c in key):
+        raise ValueError(f"请先配置有效的 {settings.api_key_env}，未启动批次")
+
+
 @app.command()
 def evaluate(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json", exists=True),
-             mode: str = typer.Option("agent"),
+             mode: str = typer.Option("agent", help=MODE_HELP),
              config: Path = typer.Option(ASSETS / "configs/deepseek.toml"),
-             experiment_id: str = typer.Option("", help="同次对照的两个批次使用相同编号，重复实验请更换编号"),
+             experiment_id: str = typer.Option("", help="同次对照使用相同编号，重复实验请更换编号"),
+             tdd: bool = typer.Option(False, "--tdd", help="仅对修复任务启用测试驱动修复"),
+             mutants: int = typer.Option(0, min=0, max=MAX_MUTANTS, help="每题变异体上限，0 表示关闭"),
              resume: str | None = typer.Option(None, help="续评已中断的批次，填写完整批次 ID"),
              runs_dir: Path = typer.Option(ROOT / "runs")):
     """串行批量评估；保留所有任务，独立验收不反馈给 Agent。"""
-    if mode not in {"baseline", "agent"}:
-        raise ValueError("--mode 必须为 baseline 或 agent")
+    select_arm(mode, tdd)
     settings = load_config(config)
     if settings.provider == "mock":
         raise ValueError("正式 evaluate 不接受 mock；请使用 demo 验证离线回放")
@@ -208,19 +225,61 @@ def evaluate(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json", exi
     typer.echo(f"单任务最多 {settings.max_calls} 次请求；任务预算 USD：{settings.budget_usd if settings.budget_usd is not None else '未设置'}；实际费用估算：unknown（无真实 usage）")
     if settings.budget_cny is not None:
         typer.echo(f"单任务人民币预算：{settings.budget_cny:.2f} 元；整批上限：{settings.budget_cny * len(data['tasks']):.2f} 元。")
-    # Explicitly fail before constructing an experiment that cannot call a real provider.
-    if not getattr(create_model(settings), "ready", False):
-        raise ValueError("云端接口按要求尚未接入，正式评估暂不可运行；未发送请求、未生成伪实验结果")
-    key = load_credential(settings.api_key_env)
-    if not key or any(c.isspace() for c in key):
-        raise ValueError(f"请先配置有效的 {settings.api_key_env}，未启动批次")
+    _require_live(settings)
     directory = evaluate_batch(manifest, mode, settings, lambda: create_model(settings),
                                DockerSandbox(settings.docker_image), runs_dir, progress,
-                               experiment_id=experiment_id, resume=resume)
+                               experiment_id=experiment_id, resume=resume, tdd=tdd, mutants=mutants)
     typer.echo(f"批次记录：{directory}")
     batch = json.loads((directory / "batch.json").read_text(encoding="utf-8"))
     if batch["status"] == "interrupted":
         typer.echo(f"批次已中断。使用相同参数并增加 --resume {batch['batch_id']} 继续。")
+        raise typer.Exit(130)
+
+
+@app.command()
+def mutate(task_id: str = typer.Option(..., help="清单内的任务 ID"),
+           workspace: Path = typer.Option(..., exists=True, file_okay=False, help="包含新增测试的运行工作区"),
+           manifest: Path = typer.Option(ROOT / "data/eval_manifest.json", exists=True),
+           config: Path = typer.Option(ASSETS / "configs/mock.toml", help="仅读取 Docker 镜像与超时"),
+           limit: int = typer.Option(5, min=1, max=MAX_MUTANTS)):
+    """用参考实现和隐藏测试筛选变异体，输出新增测试的检出结果，不调用模型。"""
+    row = next((row for row in load_manifest(manifest)["tasks"] if row["id"] == task_id), None)
+    if row is None:
+        raise ValueError("清单中无此任务")
+    settings = load_config(config)
+    outcome = evaluate_mutations(manifest, row, workspace, DockerSandbox(settings.docker_image),
+                                 limit, settings.test_timeout)
+    typer.echo(json.dumps({"task_id": task_id, **outcome}, ensure_ascii=False, indent=2))
+    if outcome["score"] is None:
+        raise typer.Exit(1)
+
+
+@app.command()
+def ablate(manifest: Path = typer.Option(ROOT / "data/eval_manifest.json", exists=True),
+           config: Path = typer.Option(ASSETS / "configs/mock.toml"),
+           replay: Path | None = typer.Option(None, exists=True, dir_okay=False, help="按任务和模式组织的离线脚本"),
+           online: bool = typer.Option(False, "--online", help="显式启用真实模型四组实验，可能产生费用"),
+           mutants: int = typer.Option(0, min=0, max=MAX_MUTANTS, help="每题变异体上限，0 表示关闭"),
+           runs_dir: Path = typer.Option(ROOT / "runs")):
+    """按相同清单和配置执行四组消融实验，默认仅回放二分查找示例。"""
+    settings = load_config(config)
+    if settings.provider == "mock":
+        if online:
+            raise ValueError("--online 需要真实模型配置")
+        replay = replay or ASSETS / "examples/buggy_search/ablation.json"
+        typer.echo("离线模拟，结果不计入真实模型成绩。")
+    else:
+        if not online or replay is not None:
+            raise ValueError("真实模型消融实验须显式指定 --online 且不能提供回放脚本")
+        _require_live(settings)
+        count = len(load_manifest(manifest)["tasks"]) * len(ARMS)
+        typer.echo(f"四组共 {count} 次任务，每次最多 {settings.max_calls} 次模型调用。")
+        if settings.budget_cny is not None:
+            typer.echo(f"配置的整组预算上限 {settings.budget_cny * count:.2f} 元。")
+    directory, plan = run_ablation(manifest, settings, DockerSandbox(settings.docker_image), runs_dir,
+                                   replay=replay, mutants=mutants, progress=progress)
+    typer.echo(f"实验记录 {directory / 'ablation.json'}\n对照报告 {directory / 'comparison.md'}")
+    if plan["status"] == "interrupted":
         raise typer.Exit(130)
 
 
@@ -229,7 +288,7 @@ def run_dev_command(tasks_file: Path = typer.Option(ASSETS / "data/development_t
                     config: Path = typer.Option(ASSETS / "configs/deepseek.toml"),
                     runs_dir: Path = typer.Option(ROOT / "runs/dev"),
                     script: Path | None = typer.Option(None, help="仅 mock：离线响应 JSON"),
-                    mode: str = typer.Option("agent", help="agent 或 baseline"),
+                    mode: str = typer.Option("agent", help=MODE_HELP),
                     limit: int = typer.Option(0, help="可选：仅运行前 N 道开发任务（0 表示全部）")):
     """运行独立开发集（development_tasks.json）用于调参与费用校准，不触碰正式评测清单。"""
     tasks = load_development_tasks(tasks_file)
