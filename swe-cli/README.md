@@ -62,6 +62,30 @@ docker build -t swe-assistant-sandbox:local -f swe-cli/docker/Dockerfile swe-cli
 
 `demo --case tdd` 使用固定脚本在项目副本上执行新增回归测试、修复和重测。预期最终状态为 `completed`、回归状态为 `verified`。普通的 `demo` 不做独立验收。使用 Colima 时，先确认 `docker context show` 指向正在运行的实例，或在当前终端设置 `export DOCKER_CONTEXT=colima`。
 
+## macOS 应用版
+
+在 Finder 中双击 `swe-cli/dist/AI 软件开发助手.app`。本机构建适用于 Apple Silicon 和 macOS 26.0 及以上，已包含 Python、PyWebView、界面、模型配置、离线示例和沙箱构建文件。可移动整个应用包。启动时直接显示工作台，不需要终端或项目虚拟环境。
+
+1. 在「环境管理」查看 Docker 状态。运行任务需要本机已有 Docker CLI 和 Colima 或 Docker Desktop。需要时点击「启动 Docker」或「构建镜像」。
+2. 在「离线示例」选择二分查找测试驱动修复，点击「运行离线示例」。不需要密钥。示例在本机 Docker 中先复现错误，修复后再次测试。
+3. 在「历史记录」打开结果。退出应用后再次启动可继续查看。应用版与源码版独立保存数据，不会自动导入已有密钥、偏好、任务或评测数据。
+
+应用数据位于 `~/Library/Application Support/SWEAssistant/`，可在 Finder 中按 ⇧⌘G 前往。运行目录是其中的 `runs/`，沙箱临时目录为 `sandbox/`，偏好和凭证保存在 `.swe-assistant/`。应用包仅做本地临时签名，未使用 Apple Developer ID 签名或公证。
+
+### 重新构建
+
+构建产物由 Git 忽略。已按上文准备好源码环境后，在 macOS 上从项目根目录执行以下命令。打包工具仅供构建使用。
+
+```bash
+cd swe-cli
+../.venv/bin/python -m pip install -r requirements-macos-build.txt
+../.venv/bin/python -m PyInstaller scripts/macos.spec
+codesign --verify --deep --strict "dist/AI 软件开发助手.app"
+../.venv/bin/python -m pytest tests/test_macos_app.py -q
+```
+
+若同名应用已存在，构建会停止以保留原文件。可在 PyInstaller 命令中加入 `--distpath dist/new` 指向新的输出目录，并相应调整签名检查路径。自动化测试默认检查 `dist/` 下的应用。目标架构和系统版本取决于构建时的 Python 及其依赖。
+
 ## 桌面工作台
 
 在 PyCharm 中选择仓库的 `.venv/bin/python` 解释器，点击运行 [swe_cli.py](../swe_cli.py)，无需参数。安装后也可以直接运行 `swe-assistant`。独立窗口在本地加载界面，通过 PyWebView 与 Python 交互，不启动 HTTP 服务。可用 `desktop --runs-dir <目录>` 指定运行记录位置。
@@ -76,7 +100,7 @@ docker build -t swe-assistant-sandbox:local -f swe-cli/docker/Dockerfile swe-cli
 
 ### 模型设置
 
-选择 DeepSeek 或 Qwen。环境变量优先，已保存的 Key 不会回显。凭证沿用虚拟环境中的 `.swe-assistant/credentials.json`，在 macOS 上以 600 权限保存明文，目录权限为 700。可替换或删除当前提供商的本地 Key。若使用环境变量，请在启动前配置。
+选择 DeepSeek 或 Qwen。环境变量优先，已保存的 Key 不会回显。源码版将 `.swe-assistant/credentials.json` 放在虚拟环境中，应用版放在上述应用数据目录中。在 macOS 上文件以 600 权限保存明文，目录权限为 700。可替换或删除当前提供商的本地 Key。若使用环境变量，请在启动前配置。
 
 「保存限额并设为默认模型」会按提供商记录预算、最大调用次数和最大修复次数。偏好位于同一目录的 `desktop-settings.json`，仅用于桌面任务，不改动项目 TOML 或批量实验参数。点击「在线测试连接」并确认后才发送一次最多 16 个输出 Token 的请求，可能计费。密钥的「已保存」状态只表示本地已配置。
 

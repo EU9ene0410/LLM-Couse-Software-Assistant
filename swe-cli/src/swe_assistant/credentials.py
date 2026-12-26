@@ -1,4 +1,4 @@
-"""Private per-venv credentials. Never import the store into task workspaces."""
+"""Private per-venv or per-app credentials. Never import the store into task workspaces."""
 from pathlib import Path
 import json
 import os
@@ -11,7 +11,13 @@ STORE_DIRECTORY = ".swe-assistant"
 STORE_FILENAME = "credentials.json"
 
 
+def macos_data_dir() -> Path:
+    return Path.home() / "Library" / "Application Support" / "SWEAssistant"
+
+
 def credential_path() -> Path | None:
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        return macos_data_dir() / STORE_DIRECTORY / STORE_FILENAME
     prefix = Path(sys.prefix)
     if sys.prefix == sys.base_prefix or not (prefix / "pyvenv.cfg").is_file():
         return None
@@ -81,7 +87,7 @@ def load_credential(name: str) -> str:
 
 
 def has_saved_credential(name: str) -> bool:
-    """Report the presence of a venv entry without caching or disclosing its value."""
+    """Report the presence of a stored entry without caching or disclosing its value."""
     _validate_name(name)
     path = credential_path()
     return path is not None and name in _read_store(path)

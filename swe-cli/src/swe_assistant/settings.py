@@ -1,4 +1,4 @@
-"""Per-venv desktop preferences. Keys stay in the existing private credential store."""
+"""Desktop preferences stored alongside the private credential store."""
 from dataclasses import replace
 import json
 import os
@@ -50,7 +50,7 @@ class Preferences:
                 self.default, self.overrides = chosen, saved
                 self.configs.update(changes)
         except (OSError, KeyError, TypeError, ValueError, RecursionError):
-            self.warning = "本地偏好无法读取，已使用项目默认值。请检查虚拟环境的 desktop-settings.json。"
+            self.warning = "本地偏好无法读取，已使用项目默认值。请检查本地的 desktop-settings.json。"
 
     def info(self, name):
         config = self.configs[name]
@@ -66,7 +66,7 @@ class Preferences:
         updated = {**self.overrides, name: values}
         if path is not None:
             if self.warning or path.is_symlink():
-                raise ValueError("偏好文件异常，未覆盖。请检查虚拟环境的 desktop-settings.json。")
+                raise ValueError("偏好文件异常，未覆盖。请检查本地的 desktop-settings.json。")
             credentials._check_directory(path.parent)
             path.parent.mkdir(mode=0o700, exist_ok=True)
             credentials._write_store(path, {"default": name, "providers": updated})

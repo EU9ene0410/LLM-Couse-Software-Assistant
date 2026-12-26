@@ -175,7 +175,7 @@ function presentSettings(info){
   $('newKey').value='';
   badge('keyState',info.external?'已使用环境变量':info.saved?'已保存':'未配置',info.external||info.saved);
   text('keySource',info.external?info.key_env+' 已设置，优先于本地保存的密钥。':
-    info.can_save?'仅保存到当前虚拟环境的私有凭证文件，不会在界面回显。':'当前未使用虚拟环境，无法保存凭证。');
+    info.can_save?'密钥仅以明文保存到本机私有凭证文件，不会在界面回显。':'当前运行环境无法保存凭证。');
   text('defaultModel',info.default===info.provider?'当前默认模型':'');
   text('connection','尚未测试');
   $('budgetInput').value=info.budget_cny;
@@ -236,7 +236,7 @@ $('storeKey').onclick=()=>{
   manageModel('key',{key,action:'save',confirm:true});
 };
 $('deleteKey').onclick=()=>{
-  if(confirm('仅删除该模型在虚拟环境中保存的密钥。确认删除吗？'))manageModel('key',{action:'delete',confirm:true});
+  if(confirm('仅删除当前环境中为该模型保存的本地密钥。确认删除吗？'))manageModel('key',{action:'delete',confirm:true});
 };
 $('probe').onclick=()=>{
   if($('newKey').value){notice('请先保存新密钥再测试',true);return}

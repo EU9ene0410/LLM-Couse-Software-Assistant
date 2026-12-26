@@ -6,6 +6,10 @@
 
 ## 启动任务工作台
 
+**macOS 应用版**　在 Finder 中打开 `swe-cli/dist/`，双击 `AI 软件开发助手.app`。本机构建适用于 Apple Silicon、macOS 26.0 及以上，已包含 Python 和 PyWebView，运行任务仍需 Docker。应用版的历史记录、密钥和偏好与源码版分开保存。仓库不跟踪构建产物，重新打包请看[应用版使用与构建说明](swe-cli/README.md#macos-应用版)。
+
+**源码版**
+
 在 PyCharm 中打开 [swe_cli.py](swe_cli.py)，选择项目的 `.venv` 解释器，直接点击运行。默认打开独立的 PyWebView 桌面窗口。即使 Docker 尚未启动，也可以编辑需求、配置模型和查看历史。首次安装依赖请看下方的「本地启动」。
 
 也可以从仓库根目录启动同一窗口。
