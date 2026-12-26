@@ -155,7 +155,7 @@ class Agent:
         self.config, self.model, self.sandbox, self.runs_dir = config, model, sandbox, runs_dir
         self.progress = progress or (lambda text: None)
 
-    def run(self, task: Task, mode="agent", batch_id=None, *, tdd=False):
+    def run(self, task: Task, mode="agent", batch_id=None, *, tdd=False, cancelled=None):
         arm = select_arm(mode, tdd)
         gate = RegressionGate(task.initial_files) if tdd and task.kind == "fix" else None
         started = time.monotonic()
@@ -203,6 +203,8 @@ class Agent:
             return self.config.task_timeout - (time.monotonic() - started)
 
         def check_time():
+            if cancelled is not None and cancelled():
+                raise StopRun("interrupted", "已停止任务，保留当前日志和产物")
             if remaining() <= 0:
                 raise StopRun("limit_reached", "达到任务时间上限")
 

@@ -15,6 +15,8 @@ from .agent import Agent
 from .config import load_config
 from .credentials import load_credential, save_credential, delete_credential
 from .datasets import MANIFEST_NAMES, prepare_data, load_manifest, load_development_tasks
+from .demos import prepare_demo
+from .desktop import launch_desktop
 from .evaluator import evaluate as evaluate_batch, validate_data as validate_dataset
 from .experiments import ARMS, select_arm
 from .models import Task, ModelError
@@ -26,12 +28,13 @@ from .reporting import build_report
 from .sandbox import DockerSandbox
 from .tools import project_files
 from .viewer import export_dashboard, serve_dashboard
+from .web import serve_web
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 ASSETS = SOURCE_ROOT if (SOURCE_ROOT / "pyproject.toml").exists() else Path(sys.prefix) / "share/swe-assistant"
 ROOT = SOURCE_ROOT if (SOURCE_ROOT / "pyproject.toml").exists() else Path.cwd() / "swe-assistant-workspace"
 MODE_HELP = " / ".join(ARMS)
-app = typer.Typer(help="AI 软件开发助手：代码生成、Bug 修复、隔离测试和批量评估。无参数启动进入交互模式。",
+app = typer.Typer(help="AI 软件开发助手。无参数打开桌面工作台，浏览器版用 web，终端菜单用 interactive。",
                   no_args_is_help=False, invoke_without_command=True, pretty_exceptions_enable=False)
 
 
@@ -43,6 +46,10 @@ def run_task(task, config, runs_dir, script, mode, *, tdd=False):
     select_arm(mode, tdd)
     settings = load_config(config)
     model = create_model(settings, script)
+    return _run_model(task, settings, model, runs_dir, mode, tdd=tdd)
+
+
+def _run_model(task, settings, model, runs_dir, mode, *, tdd=False):
     result, directory = Agent(settings, model, DockerSandbox(settings.docker_image), runs_dir, progress).run(task, mode, tdd=tdd)
     typer.echo(f"任务状态：{result.status}\n结束原因：{result.stop_reason}")
     if result.dev_tests:
@@ -64,8 +71,21 @@ def task_exit_code(result):
 @app.callback()
 def entry(ctx: typer.Context):
     if ctx.invoked_subcommand is None:
-        raise typer.Exit(run_interactive(config=ASSETS / "configs/deepseek.toml", runs_dir=ROOT / "runs",
-                                         script=None, mode="agent", task_runner=run_task))
+        launch_desktop(ASSETS, ROOT / "runs")
+
+
+@app.command()
+def desktop(runs_dir: Path = typer.Option(ROOT / "runs", help="任务运行记录目录")):
+    """在独立的 PyWebView 窗口中使用开发助手。"""
+    launch_desktop(ASSETS, runs_dir)
+
+
+@app.command()
+def web(runs_dir: Path = typer.Option(ROOT / "runs", help="任务运行记录目录"),
+        port: int | None = typer.Option(None, min=1024, max=65535, help="固定本机端口，默认优先 8766，忙时自动分配"),
+        no_open: bool = typer.Option(False, "--no-open", help="只打印本机地址，不自动打开浏览器")):
+    """在本机浏览器中创建任务、查看进度、代码、测试和历史记录。"""
+    serve_web(ASSETS, runs_dir, port=port, open_browser=not no_open)
 
 
 @app.command()
@@ -325,32 +345,27 @@ def view(runs_dir: Path = typer.Option(ROOT / "runs"),
          host: str = typer.Option("127.0.0.1", help="仅允许本机回环地址"),
          port: int = typer.Option(8765, help="本地 HTTP 端口"),
          batches_only: bool = typer.Option(False, "--batches-only", help="仅展示正式批次记录"),
+         run_id: str | None = typer.Option(None, "--run-id", help="只显示或导出这一次运行，需完整 run_id"),
          batch_id: list[str] | None = typer.Option(None, "--batch-id", help="仅展示指定 batch_id")):
     """零依赖可视化实验与结构化反思轨迹（支持导出静态 HTML 或启动本机只读服务）。"""
     if export is not None:
-        target = export_dashboard(runs_dir, export, batches_only=batches_only, batch_ids=batch_id)
+        target = export_dashboard(runs_dir, export, batches_only=batches_only, batch_ids=batch_id, run_id=run_id)
         typer.echo(f"已导出轨迹可视化面板：{target}")
         return
     typer.echo(f"轨迹可视化服务已启动：http://{host}:{port} （按 Ctrl+C 停止）")
     try:
-        serve_dashboard(runs_dir, host=host, port=port, batches_only=batches_only, batch_ids=batch_id)
+        serve_dashboard(runs_dir, host=host, port=port, batches_only=batches_only, batch_ids=batch_id, run_id=run_id)
     except KeyboardInterrupt:
         typer.echo("\n可视化服务已停止。")
 
 
 @app.command()
-def demo(case: str = typer.Option("average", help="generate / average / search"),
+def demo(case: str = typer.Option("average", help="generate / average / search / tdd"),
          runs_dir: Path = typer.Option(ROOT / "runs")):
     """离线响应演示（明确标记模拟），仍需 Docker 执行代码。"""
-    folders = {"generate": "average", "average": "buggy_average", "search": "buggy_search"}
-    if case not in folders:
-        raise ValueError("--case 必须为 generate、average 或 search")
-    folder = ASSETS / "examples" / folders[case]
-    task = Task("demo/" + case, "generate" if case == "generate" else "fix",
-                (folder / "task.md").read_text(encoding="utf-8"),
-                initial_files={} if case == "generate" else project_files(folder / "project"), source="offline-demo")
+    task, settings, model = prepare_demo(ASSETS, case)
     typer.echo("离线响应回放：不会调用云端模型，不计入真实模型实验。测试仍只在 Docker 执行。")
-    result, _ = run_task(task, ASSETS / "configs/mock.toml", runs_dir, folder / "responses.json", "agent")
+    result, _ = _run_model(task, settings, model, runs_dir, "agent", tdd=case == "tdd")
     raise typer.Exit(task_exit_code(result))
 
 

@@ -1,0 +1,262 @@
+{
+  "timestamp_utc": "2026-12-24T03:28:35.673522+00:00",
+  "kind": "offline_recheck_of_historical_artifacts",
+  "model_requests": 0,
+  "mutation_limit": 3,
+  "timeout_seconds": 12,
+  "cases": [
+    {
+      "task_id": "HumanEval/88",
+      "run_id": "037cad75f95742d085ab0e82f7c65470",
+      "batch_id": "1a9a3299521a4abe84361d5a40eb4b10",
+      "manifest_sha256": "441b65bb34c056cd078720b9982492768a406268b7de58a85c2652685d507ba8",
+      "patch_sha256": "7dac3dec27377d30bdef8d7af9e616ad22c4ea890cbb5460fff1ecf98a1ef64b",
+      "protocol": "first_generated_tests_vs_corrected_tests_same_implementation",
+      "before": {
+        "ok": false,
+        "collected": 6,
+        "passed": 5,
+        "error_kind": "failed_tests",
+        "exit_code": 1,
+        "timed_out": false,
+        "failed_ids": [
+          "tests/test_sort_array.py::test_duplicates"
+        ]
+      },
+      "after": {
+        "ok": true,
+        "collected": 6,
+        "passed": 6,
+        "error_kind": "",
+        "exit_code": 0,
+        "timed_out": false
+      },
+      "independent": {
+        "ok": true,
+        "collected": 1,
+        "passed": 1,
+        "error_kind": "",
+        "exit_code": 0,
+        "timed_out": false
+      },
+      "mutation": {
+        "status": "completed",
+        "requested": 3,
+        "test_files": [
+          "tests/test_sort_array.py"
+        ],
+        "killed": 3,
+        "survived": 0,
+        "valid": 3,
+        "excluded": 0,
+        "counts": {
+          "killed": 3
+        },
+        "mutants": [
+          {
+            "id": "a58450521eea735d1f464c256ac2f967b10ed9ddb28e0f1a226ded8691b2ba58",
+            "path": "solution.py",
+            "line": 17,
+            "operator": "Eq->NotEq",
+            "phase": "generated",
+            "outcome": "killed"
+          },
+          {
+            "id": "80d2f8e3ca1807e5522ffc88bf7e41427bd7dadf080e6d1a1dd546848206e690",
+            "path": "solution.py",
+            "line": 17,
+            "operator": "Eq->NotEq",
+            "phase": "generated",
+            "outcome": "killed"
+          },
+          {
+            "id": "78387fb72f19398f72d44a9a78a7d1d830396d1a68cee150644bc339e5f9f125",
+            "path": "solution.py",
+            "line": 17,
+            "operator": "0->1",
+            "phase": "generated",
+            "outcome": "killed"
+          }
+        ],
+        "score": 1.0,
+        "duration": 2.3337301250139717
+      }
+    },
+    {
+      "task_id": "bug/binary_search",
+      "run_id": "7327ea3da8a84014954facb23573767d",
+      "batch_id": "1a9a3299521a4abe84361d5a40eb4b10",
+      "manifest_sha256": "441b65bb34c056cd078720b9982492768a406268b7de58a85c2652685d507ba8",
+      "patch_sha256": "d8d7cba201f0fdf8dde14a5fb0adb6074c654f1b458d8b9c94732fcb2bd0af46",
+      "protocol": "same_public_and_generated_tests_original_vs_fixed_sources",
+      "before": {
+        "ok": false,
+        "collected": 8,
+        "passed": 4,
+        "error_kind": "failed_tests",
+        "exit_code": 1,
+        "timed_out": false,
+        "failed_ids": [
+          "tests/test_binary_search.py::test_single_element",
+          "tests/test_binary_search.py::test_first_and_last",
+          "tests/test_binary_search.py::test_even_length",
+          "tests/test_binary_search.py::test_negative_numbers"
+        ]
+      },
+      "after": {
+        "ok": true,
+        "collected": 8,
+        "passed": 8,
+        "error_kind": "",
+        "exit_code": 0,
+        "timed_out": false
+      },
+      "independent": {
+        "ok": true,
+        "collected": 1,
+        "passed": 1,
+        "error_kind": "",
+        "exit_code": 0,
+        "timed_out": false
+      },
+      "mutation": {
+        "status": "completed",
+        "requested": 3,
+        "test_files": [
+          "tests/test_binary_search.py"
+        ],
+        "killed": 2,
+        "survived": 0,
+        "valid": 2,
+        "excluded": 1,
+        "counts": {
+          "killed": 2,
+          "undetected": 1
+        },
+        "mutants": [
+          {
+            "id": "8205d86c8ee3e69e7f3354d7a7cb21bb8cc91a0136e898a070be92fd0f1fed60",
+            "path": "solution.py",
+            "line": 3,
+            "operator": "LtE->Lt",
+            "phase": "generated",
+            "outcome": "killed"
+          },
+          {
+            "id": "30359dc0d81a5080fcd91d8b2ba094d69baa9ea64788dd7ea8fecccc90865323",
+            "path": "solution.py",
+            "line": 5,
+            "operator": "Eq->NotEq",
+            "phase": "generated",
+            "outcome": "killed"
+          },
+          {
+            "id": "85432dbd892f384917b692735d43cbffce831bc0b90a1c947a5df3bb96e73ad5",
+            "path": "solution.py",
+            "line": 7,
+            "operator": "Lt->LtE",
+            "phase": "oracle",
+            "outcome": "undetected"
+          }
+        ],
+        "score": 1.0,
+        "duration": 2.0028787500050385
+      }
+    },
+    {
+      "task_id": "pkg_bug/order_pricing",
+      "run_id": "331453d02afa4c50893c1e5b88028de4",
+      "batch_id": "0bfdf6a99ea14e4d81fe98f24362276f",
+      "manifest_sha256": "f4c00726694d6667b94664eb4af21379fdd3ca3ee397f5184e0d7cf3b558c6f0",
+      "patch_sha256": "169d9a0c6b5851e355f3a147a52e9c8c96b318b31a5aa3c5025c166af968e0c6",
+      "protocol": "same_public_and_generated_tests_original_vs_fixed_sources",
+      "before": {
+        "ok": false,
+        "collected": 12,
+        "passed": 6,
+        "error_kind": "failed_tests",
+        "exit_code": 1,
+        "timed_out": false,
+        "failed_ids": [
+          "tests/test_checkout.py::test_tax_applied_after_percent_coupon",
+          "tests/test_checkout.py::test_tax_applied_after_fixed_coupon",
+          "tests/test_checkout.py::test_fixed_coupon_never_negative",
+          "tests/test_checkout.py::test_percent_coupon_bounds",
+          "tests/test_checkout.py::test_fixed_coupon_negative_value",
+          "tests/test_checkout.py::test_invalid_items"
+        ]
+      },
+      "after": {
+        "ok": true,
+        "collected": 12,
+        "passed": 12,
+        "error_kind": "",
+        "exit_code": 0,
+        "timed_out": false
+      },
+      "independent": {
+        "ok": true,
+        "collected": 1,
+        "passed": 1,
+        "error_kind": "",
+        "exit_code": 0,
+        "timed_out": false
+      },
+      "mutation": {
+        "status": "completed",
+        "requested": 3,
+        "test_files": [
+          "tests/test_checkout.py"
+        ],
+        "killed": 2,
+        "survived": 0,
+        "valid": 2,
+        "excluded": 1,
+        "counts": {
+          "killed": 2,
+          "undetected": 1
+        },
+        "mutants": [
+          {
+            "id": "67c35f7e7f93601c593aa5a110d05b9891a4809f4a2972abfd2c63343976f0de",
+            "path": "billing/checkout.py",
+            "line": 5,
+            "operator": "Lt->LtE",
+            "phase": "generated",
+            "outcome": "killed"
+          },
+          {
+            "id": "d87441c1ff9cff55513dfbadd9d1aecff3dd8c0da8d9cdd39129e8942aa07eb3",
+            "path": "billing/coupon.py",
+            "line": 8,
+            "operator": "Eq->NotEq",
+            "phase": "generated",
+            "outcome": "killed"
+          },
+          {
+            "id": "33c26ad2263288024fa7646bb9a1b3f38ac181f840882b58c36b275ef6adecee",
+            "path": "billing/tax.py",
+            "line": 2,
+            "operator": "Lt->LtE",
+            "phase": "oracle",
+            "outcome": "undetected"
+          }
+        ],
+        "score": 1.0,
+        "duration": 2.0223901660065167
+      }
+    }
+  ],
+  "sandbox": {
+    "image": "swe-assistant-sandbox:local",
+    "id": "sha256:11b3d8e702b052bd5062c0be98975ce01893ad1b86849c731c4fc88f1ccf770d",
+    "digests": [
+      "swe-assistant-sandbox@sha256:11b3d8e702b052bd5062c0be98975ce01893ad1b86849c731c4fc88f1ccf770d"
+    ],
+    "architecture": "arm64",
+    "docker": "29.5.2",
+    "verified": true,
+    "python": "3.14.11 (main, Dec  8 2026, 22:17:07) [GCC 14.2.0]",
+    "pytest": "9.2.0"
+  }
+}

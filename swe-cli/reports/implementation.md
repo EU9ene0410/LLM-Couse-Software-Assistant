@@ -1,10 +1,28 @@
-# 本地实施与验收记录
+# 实施与验收记录
+
+## 迭代 7 · 2026-12-24
+
+[课程报告](SX2616069-朱玉杰-05-Software-Engineering.md) · [交互 Demo](demo.html) · [案例截图和复核协议](cases/README.md)
+
+|里程碑|当前证据|
+|---|---|
+|迭代 3 至 4|Docker 镜像及两套数据已验证。DeepSeek-Flash 的 4 个历史批次有 [68 条正式记录](evaluation.json)。Qwen3-Coder 已实现适配，暂无正式成绩。|
+|迭代 5 至 6|加入初始测试保护、实现变更核验、续评与上下文管理，再引入测试驱动修复、变异测试和四组消融。历史模型成绩未据此重算。|
+|迭代 7|工作台支持运行索引、组合筛选、成本和失败图表、文件差异与案例导出。新增无需密钥的 `demo --case tdd`。|
+
+本轮使用 macOS arm64、Python 3.14.10、pytest 9.2.0 与本地 Docker 镜像。从 `swe-cli/` 执行 `../.venv/bin/python -m pytest -q -ra -m "not api"`，186 项通过，排除 1 项真实 API 测试。离线 TDD 演示在原实现上通过 1/3，修复后通过 3/3，新增失败用例通过验证。
+
+在独立临时目录构建 wheel 并从解包版本运行 `view`，确认模板与回放资源已打包。在 Chrome 中检查桌面和 390 像素移动布局、筛选与清空、文件切换、案例跳转和单例下载。对三个历史案例在容器内复测，详见[原始复核数据](cases/verification.json)。本次没有调用云端模型。
+
+## 早期验收归档 · 2026-11-11
+
+以下内容保留初版开发条件和当时的限制。涉及 Docker、Qwen 与正式评估的旧状态仅描述该日期。
 
 日期：2026-11-11（Asia/Shanghai）。范围：按任务大纲实现本地项目；后续根据用户授权接入 DeepSeek 官方 `deepseek-flash`。本地实现及小规模真实接入验证已完成，正式基准实验和课程最终交付尚未完成。
 
-## 环境
+### 环境
 
-- 已有虚拟环境：`/Users/eugene/Python_Code/LLM_software/.venv/bin/python`。
+- 使用仓库内已有的 `.venv/bin/python`。
 - 实际版本：Python 3.14.10，macOS arm64；该环境由 Homebrew Python 3.14.10 创建，没有降级。
 - 系统 `/usr/bin/python3` 为 3.9.6，项目未用它安装、运行或测试。
 - 没有读取到 VS Code 的解释器配置，不能独立确认编辑器当前选择；建议在编辑器中选择上述 `.venv/bin/python`。
@@ -12,7 +30,7 @@
 - Docker 未安装。镜像标签、架构和容器版本尚未实测；无宿主机执行未知生成代码的回退路径。
 - 新建入口：根目录 `swe_cli.py`。本项目没有向用户原有 `Main.py` 写入实现。
 
-## 需求对应
+### 需求对应
 
 |大纲要求|实现位置|当前状态|
 |---|---|---|
@@ -34,7 +52,7 @@
 |至少三个真实案例与截图|`examples/`、`reports/cases/`|三个输入与离线脚本已准备；真实模型案例和截图未完成|
 |课程报告、公开仓库及 PR|`课程报告模板.md`、`PR草稿.md`|模板已准备；个人信息、正式成绩、截图、发布提交待补|
 
-## 实际验证
+### 实际验证
 
 项目自身的完整离线检查（补齐凭证持久化后）：**107 项通过，5 项明确跳过**。最新输出见 [credential-tests.txt](credential-tests.txt)，此前 API、交互和首版历史验证分别见 [api-verification.txt](api-verification.txt)、[interactive-verification.txt](interactive-verification.txt)、[verification.txt](verification.txt)。
 
@@ -56,7 +74,7 @@ Docker 命令契约检查使用进程替身，检查网络/用户/资源/只读�
 
 原始 HumanEval 来源为官方仓库固定提交；20 题清单为：10、18、28、29、36、40、46、64、68、69、73、80、88、92、113、117、121、122、149、156。使用固定种子 20261111，未按运行结果筛题。完整来源及哈希见 [清单](../data/eval_manifest.plan.json)，MIT 许可见 [许可证](../data/HumanEval-MIT.txt)。
 
-## 后续真实验收与交付
+### 后续真实验收与交付
 
 1. DeepSeek 适配器已启用 `ready=True`、`backend_kind="live"`；真实对话、工具历史、usage 和缓存已验证。服务端权重版本无法固定，最终账单尚未核对，Qwen 待接入。
 2. 安装/启动 Docker，构建镜像，运行 4 项容器集成检查，确认实际 Python/架构并记录镜像摘要。
@@ -67,7 +85,7 @@ Docker 命令契约检查使用进程替身，检查网络/用户/资源/只读�
 
 以上缺项均有明确外部前提，未用模拟成绩、假日志或假截图替代。
 
-## 交互模式补充验收
+### 交互模式补充验收
 
 无参数启动、显式 `interactive`、已安装命令及 `python -m swe_assistant` 均支持持续输入。数字菜单选择生成/修复，也支持在菜单直接输入需求；`/end` 提交多行需求，`/cancel` 返回菜单，`0`（仅菜单）/`exit`/`quit`/Ctrl+D 正常退出，Ctrl+C 中断并以 130 退出。
 
@@ -75,7 +93,7 @@ Docker 命令契约检查使用进程替身，检查网络/用户/资源/只读�
 
 真实终端中连续提交了生成和修复两个任务，均明确记录为预留 API 的 `api_error`，返回菜单后输入 `0` 退出。日志位于 `runs/interactive-input-check/`，终端输出摘录见 [interactive-terminal.txt](interactive-terminal.txt)。另实际按 Ctrl+C 验证退出码 130。以上检查没有发送 API 请求，没有宣称真实生成/修复已成功。
 
-## DeepSeek 接入补充验收
+### DeepSeek 接入补充验收
 
 前一节是接入前的历史交互记录。本次使用用户授权的 Key 在进程内存中连接官方 `deepseek-flash`，Key 未写入源码、配置、日志或报告。环境变量缺失时，交互入口可隐藏输入，仅当前进程有效。
 
@@ -87,7 +105,7 @@ Docker 命令契约检查使用进程替身，检查网络/用户/资源/只读�
 
 工具往返、实际响应模型名、usage、配置和产物记录见 [deepseek-integration.json](deepseek-integration.json)；价格快照见 [pricing-snapshot.json](pricing-snapshot.json)。新增检查覆盖 HTTPS/重定向、状态码分类、响应/工具参数解析、缓存费用、人民币预留、截断输出和隐藏凭证输入。普通 pytest 默认禁止真实网络请求。
 
-## 虚拟环境凭证持久化
+### 虚拟环境凭证持久化
 
 根据用户后续明确要求，将已提供的 Key 保存到当前解释器的 `.venv/.swe-assistant/credentials.json`。这是权限受限的本地明文文件：文件 600、目录 700；不保存到源码、日志、报告或安装包。先前 API 验证时仅用内存的记录仍保留为历史事实。
 

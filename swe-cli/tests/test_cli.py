@@ -8,7 +8,7 @@ runner = CliRunner()
 def test_help_and_subcommand_help():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0 and "generate" in result.output
-    for name in ("interactive", "configure-key", "doctor", "generate", "fix", "prepare-data", "validate-data",
+    for name in ("web", "interactive", "configure-key", "doctor", "generate", "fix", "prepare-data", "validate-data",
                  "evaluate", "mutate", "ablate", "run-dev", "report", "view", "demo"):
         assert runner.invoke(app, [name, "--help"]).exit_code == 0
 

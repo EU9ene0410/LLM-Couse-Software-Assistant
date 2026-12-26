@@ -54,7 +54,7 @@ def file_map(root: Path) -> dict[str, str]:
     return result
 
 
-def project_files(project: Path) -> dict[str, str]:
+def project_files(project: Path, *, exclude_names=()) -> dict[str, str]:
     """只导入明确允许的文本，不复制 .env、虚拟环境或版本库。"""
     if not project.is_dir() or project.is_symlink():
         raise ValueError("--project 必须为普通项目目录")
@@ -74,7 +74,7 @@ def project_files(project: Path) -> dict[str, str]:
                 kept.append(name)
         dirs[:] = kept
         for name in sorted(files):
-            if name.startswith("."):
+            if name.startswith(".") or name.lower() in exclude_names:
                 continue
             path = Path(directory) / name
             relative = path.relative_to(project)

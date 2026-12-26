@@ -1,59 +1,112 @@
-# AI 软件开发助手 · Python CLI
+# AI 软件开发助手 · 桌面工作台与命令行
 
-根据课程大纲实现的串行开发 Agent，支持自然语言生成、项目副本修复、受限文件工具、开发测试、有限迭代、独立验收、固定数据准备和实验报告。**DeepSeek 官方 `deepseek-flash` 已接入，并通过真实调用及工具往返验证**；Qwen 接口仍预留。正式模型评估尚未运行。
+[课程报告](reports/SX2616069-朱玉杰-05-Software-Engineering.md) · [离线交互 Demo](reports/demo.html) · [截图与复核记录](reports/cases/README.md) · [历史评估](reports/evaluation.md) · [实施记录](reports/implementation.md)
 
-项目实现没有写入 `Main.py`。工作区根目录新增的 `swe_cli.py` 是便捷入口；主体代码在 `src/swe_assistant/`。
+## 从需求到独立验收
 
-## 当前验证范围
+```mermaid
+flowchart LR
+    U[需求或项目副本] --> A[Agent 控制器]
+    A <-->|请求与工具调用| M[DeepSeek / Qwen / 离线脚本]
+    A --> F[受限文件工具]
+    F --> W[独立工作区]
+    W --> D[断网 Docker 开发测试]
+    D -->|失败反馈与有限修复| A
+    W -->|模型结束后仅提取实现| E[独立验收容器]
+    H[隐藏测试] --> E
+    E --> R[记录与实验工作台]
+    D --> R
+    W -->|新增测试| V[参考实现变异测试]
+    V --> R
+```
 
-- 使用原有 `.venv/bin/python`，实际版本 **Python 3.14.10 / macOS arm64**，未降级解释器。
-- Typer CLI 和 pytest 已在该环境安装并验证。精确依赖记录在 `requirements.lock`。
-- 官方 HumanEval 固定提交数据已下载，清单为 20 道 HumanEval + 10 道自定义 Bug；另有 5 个开发任务。
-- DeepSeek 已真实返回响应、处理工具调用并生成代码与开发测试，详见 [接入记录](reports/deepseek-integration.json)。Qwen 仍待接入。
-- 集成测试和离线实验均使用本地 Docker 镜像。沙箱不可用时停止执行候选代码。
-- 控制循环单元测试使用明确的模型和沙箱替身。模拟响应和替身测试均不构成真实模型成绩。
+在支持反馈的修复组中，可启用 `--tdd`。新增用例必须在未修改的原实现中运行失败，再冻结测试并允许下一轮修改实现。独立验收结果和参考实现始终由评估器保管。
 
-具体覆盖和剩余项见 [实施记录](reports/implementation.md)；实际运行记录汇总见 [evaluation.md](reports/evaluation.md)。
+```mermaid
+flowchart TD
+    S[公开任务与文件索引] --> T[编写新增测试]
+    T --> X{新增用例在原实现上失败}
+    X -->|尚未复现| T
+    X -->|记录失败 ID 与测试摘要| C[冻结测试]
+    C --> P[修改实现]
+    P --> G{相同用例和全套开发测试通过}
+    G -->|预算内继续| P
+    G -->|通过| B[交付补丁与日志]
+    G -->|超出限制| L[停止并记录原因]
+    B -->|批量评估| I[一次独立验收]
+```
 
 ## 快速运行
 
-从用户当前目录 `LLM_software/` 执行：
+1. 直接打开 [reports/demo.html](reports/demo.html) 的本地副本。内置 68 条历史记录，查看与筛选不需要 Python、Docker 或 API 密钥。
+2. 在代码仓库根目录 `LLM_software/` 准备运行环境。现有虚拟环境如果还没有 PyWebView，请跳过创建环境的步骤并安装更新后的依赖。
 
 ```bash
-# 直接启动交互模式：不依赖 Main.py
-.venv/bin/python swe_cli.py
-```
-
-程序会显示生成/修复/退出菜单。输入 `0` 退出后，可以继续在系统终端运行其他子命令：
-
-```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r swe-cli/requirements.lock
+.venv/bin/python -m pip install --no-build-isolation --no-deps -e ./swe-cli
 .venv/bin/python swe_cli.py --help
-.venv/bin/python swe_cli.py doctor
-
-# 项目自身的测试：生成的未知代码不会在本机执行
-.venv/bin/python -m pytest swe-cli/tests -q -ra
-
-# 也可使用已安装入口
-.venv/bin/swe-assistant --help
+.venv/bin/python -m pytest swe-cli/tests -q -ra -m "not api and not docker"
 ```
 
-`doctor` 默认只检查本地配置、凭证是否存在和 Docker，不发送付费请求。加 `--online` 显式发送一次最多 32 输出 Token 的真实检查；返回 JSON 中 `api_check.ok` 是 API 检查结果。缺少 Docker 时总体退出码仍为 1，即使 API 已通过；两个检查结果分别显示。
+`pyproject.toml` 声明 Python 3.11–3.14。锁文件在 macOS arm64、Python 3.14.10 环境验证。`swe_cli.py` 直接使用本地源码，安装后也可通过 `swe-assistant` 运行。安装依赖及首次构建镜像可能需要网络。
 
-使用干净环境复现时，从 **swe-cli/** 执行，`/path/to/python3.14` 换成已选定的 Python 3.14 解释器：
+依赖就绪后直接运行根目录的 `swe_cli.py`，无参数时即进入桌面工作台。使用命令行复现时，可以启动 Docker 后执行以下步骤。已有本地镜像时可跳过构建。
 
 ```bash
-/path/to/python3.14 -m venv .venv
-.venv/bin/python -m pip install -r requirements.lock
-.venv/bin/python -m pip install --no-build-isolation --no-deps -e .
-.venv/bin/swe-assistant --help
-.venv/bin/python -m pytest -q -ra
+docker build -t swe-assistant-sandbox:local -f swe-cli/docker/Dockerfile swe-cli
+.venv/bin/python -m pytest swe-cli/tests -q -ra -m "not api"
+.venv/bin/python swe_cli.py demo --case tdd
+.venv/bin/python swe_cli.py view --runs-dir swe-cli/runs --export swe-cli/runs/local-view.html
 ```
 
-当前只声明 Python 3.14 支持。依赖锁在 Python 3.14.10 / macOS arm64 实测，其他平台尚未验证；Docker 内只使用 `docker/requirements.txt` 的 pytest 依赖。
+`demo --case tdd` 使用固定脚本在项目副本上执行新增回归测试、修复和重测。预期最终状态为 `completed`、回归状态为 `verified`。普通的 `demo` 不做独立验收。使用 Colima 时，先确认 `docker context show` 指向正在运行的实例，或在当前终端设置 `export DOCKER_CONTEXT=colima`。
 
-## 交互式输入
+## 桌面工作台
 
-直接运行入口或使用显式子命令均可进入交互模式：
+在 PyCharm 中选择仓库的 `.venv/bin/python` 解释器，点击运行 [swe_cli.py](../swe_cli.py)，无需参数。安装后也可以直接运行 `swe-assistant`。独立窗口在本地加载界面，通过 PyWebView 与 Python 交互，不启动 HTTP 服务。可用 `desktop --runs-dir <目录>` 指定运行记录位置。
+
+### 环境管理
+
+窗口加载后异步检查 Docker 和测试镜像。未就绪时仍能编辑任务、查看记录和调整设置。
+
+* 已安装 Colima 时，桌面端使用默认实例和 `colima` 上下文，不改变终端选中的 Docker 上下文。点击「启动 Docker」后会自动检测就绪状态。其他环境使用 Docker Desktop 的管理命令。
+* 镜像缺失时点击「构建镜像」，确认后才执行。构建上下文仅包含 `docker/Dockerfile` 与 `docker/requirements.txt`，首次构建可能需要联网下载依赖。
+* 结束当前任务后才能停止 Docker。停止前请确认同一实例上的其他容器可以被中断。关闭工作台会保留 Docker 当前状态。
+
+### 模型设置
+
+选择 DeepSeek 或 Qwen。环境变量优先，已保存的 Key 不会回显。凭证沿用虚拟环境中的 `.swe-assistant/credentials.json`，在 macOS 上以 600 权限保存明文，目录权限为 700。可替换或删除当前提供商的本地 Key。若使用环境变量，请在启动前配置。
+
+「保存限额并设为默认模型」会按提供商记录预算、最大调用次数和最大修复次数。偏好位于同一目录的 `desktop-settings.json`，仅用于桌面任务，不改动项目 TOML 或批量实验参数。点击「在线测试连接」并确认后才发送一次最多 16 个输出 Token 的请求，可能计费。密钥的「已保存」状态只表示本地已配置。
+
+### 创建与查看任务
+
+|选择|输入和操作|
+|---|---|
+|生成代码|输入多行需求，可选填入口函数名，再选择 DeepSeek 或 Qwen|
+|修复项目|输入需求和错误信息，选取文件或整个项目文件夹，核对清单。可勾选测试驱动修复|
+|离线示例|从四个固定示例中选择。推荐用二分查找测试驱动修复体验先失败再通过的过程，不需要密钥|
+
+启动、查看记录和检测 Docker 均不请求模型。云端运行需要配置密钥，并逐次勾选发送与计费确认。工作台会在执行前检查沙箱，检查失败时不调用模型。页面显示任务预算，最终费用以提供商账单为准。离线示例使用固定脚本，不能回答自定义需求。所有任务的开发测试都需要 Docker。
+
+修复任务在副本中执行。导入支持 UTF-8 的 `.py`、`.md`、`.txt`、`.json`，至少一个 Python 文件，最多 100 个文件，单个 128 KB、合计 2 MB。选择文件夹可保留子目录。请先检查所选文件和报错中是否有密钥、隐私或其他敏感数据。
+
+每次只运行一个任务。点击「停止任务」后会等待当前模型请求或测试结束，已发出的请求可能计费。运行记录位于 `swe-cli/runs/<run_id>/`，包括 `workspace/`、`changes.patch`、`result.json` 和 `events.jsonl`。工作台可查看、复制或下载当前文件及补丁，补丁过长时请使用本机原文件。开发测试结果与正式批次的独立验收分开显示。
+
+「最近的单次任务」列出最近 12 个单次运行。「历史记录」可搜索本目录下的全部单次任务。「查看完整轨迹」打开该任务的详情，「实验分析」按批次或单次运行筛选。
+
+## 浏览器模式
+
+保留 `.venv/bin/python swe_cli.py web`，仅监听 `127.0.0.1`，优先使用 8766 端口。刷新网页会显示当前任务，关闭页面不会自动停止任务。在启动终端按 Ctrl+C 可停止服务。网页仅提供环境检测，密钥修改和容器启停仅在桌面窗口中提供。以下命令固定端口并关闭自动打开浏览器的功能。
+
+```bash
+.venv/bin/python swe_cli.py web --no-open --port 8877 --runs-dir swe-cli/runs
+```
+
+## 终端交互式输入
+
+需要保留原来的数字菜单时，使用显式子命令 `interactive`。
 
 ```bash
 .venv/bin/python swe_cli.py interactive
@@ -86,63 +139,33 @@
 
 原有 `generate`、`fix`、`doctor` 等子命令继续单次执行。交互会话正常退出码为 0（任务失败信息保存在各自记录中），中断退出码为 130。
 
-## DeepSeek API 配置
+## 模型配置与切换
 
-默认 `configs/deepseek.toml` 使用官方 `https://api.deepseek.com`、`deepseek-flash`、`thinking = "disabled"`。标准库 HTTPS 适配器位于 [`providers.py`](src/swe_assistant/providers.py)，无需新增 SDK 依赖。认证失败/余额不足/无效参数不重试，限流和临时网络失败由 Agent 有限退避。拒绝跳转，避免 Authorization 被转发到其他地址，不关闭 TLS 验证。
+[模型适配器](src/swe_assistant/providers.py) 支持两个提供商。下表的预算与单价来自项目配置快照。费用按返回的 usage 估算，未知用量保留未知，账单以服务商为准。
 
-保存一次即可在当前虚拟环境中自动读取。从工作区根目录执行：
+|配置|模型|凭证环境变量|单任务预算|验证范围|
+|---|---|---|---:|---|
+|[deepseek.toml](configs/deepseek.toml)|deepseek-flash|DEEPSEEK_API_KEY|0.20 元|历史云端 68 条批次记录|
+|[qwen-coder.toml](configs/qwen-coder.toml)|qwen3-coder-plus|DASHSCOPE_API_KEY|0.50 元|已接入适配器并有离线测试，缺正式成绩|
+|[mock.toml](configs/mock.toml)|固定响应回放|无|无|离线流程演示|
+
+以下命令在仓库根目录运行。`doctor` 检查适配器、凭证存在性和 Docker。显式传入 `doctor --online`、提交交互需求或运行云端生成、修复和评估时才可能产生服务费用。
 
 ```bash
+.venv/bin/python swe_cli.py doctor
 .venv/bin/python swe_cli.py configure-key
+.venv/bin/python swe_cli.py configure-key --config swe-cli/configs/qwen-coder.toml
+.venv/bin/python swe_cli.py doctor --config swe-cli/configs/qwen-coder.toml
+.venv/bin/python swe_cli.py interactive --config swe-cli/configs/qwen-coder.toml
 ```
 
-命令隐藏读取 Key，保存在解释器 `sys.prefix` 下的 `.swe-assistant/credentials.json`。当前工作区对应 `.venv/.swe-assistant/credentials.json`，目录权限 700、文件权限 600。该文件是本地明文凭证文件，依靠用户文件权限保护；虚拟环境和私有目录已加入忽略规则，不写入源码、TOML、运行日志或安装包，不复制到任务目录或 Docker。程序拒绝符号链接和不安全权限的密钥文件。
+环境变量优先。`configure-key` 隐藏输入，将明文密钥保存到解释器 `sys.prefix` 下的 `.swe-assistant/credentials.json`，目录和文件权限分别为 700、600。用相同配置再次执行可更新，附加 `--delete` 可删除该提供商保存的密钥。程序不会自动加载 `.env`。更换环境后需重新配置。发送真实项目之前应移除敏感信息，分享补丁及导出面板前应核对其中的任务文本和代码。
 
-更新 Key 使用同一命令；删除已保存的 Key：
+## Docker 验证范围
 
-```bash
-.venv/bin/python swe_cli.py configure-key --delete
-```
+[Dockerfile](docker/Dockerfile) 使用 `python:3.14-slim`，依赖在 [docker/requirements.txt](docker/requirements.txt)。默认标签会滚动更新，构建时可用 `--build-arg PYTHON_IMAGE=...` 固定基底。2026 年 12 月的本地镜像为 arm64，容器内 Python 3.14.11、pytest 9.2.0。镜像 ID 见[复核记录](reports/cases/verification.json)。
 
-重建/更换虚拟环境后需重新配置。显式环境变量优先于保存的文件，可用于临时覆盖；例如在 zsh 中隐藏输入：
-
-```zsh
-read -s "DEEPSEEK_API_KEY?请输入 DeepSeek API Key: "
-export DEEPSEEK_API_KEY
-.venv/bin/python swe_cli.py
-```
-
-环境变量或交互隐藏输入只对当前进程/终端会话有效；`configure-key` 保存的文件跨会话保留。程序不自动加载 `.env`。命令式 `generate`、`fix`、`doctor --online` 也会自动读取虚拟环境的文件；全部缺失时提示如何配置，不另外读取 Key。
-
-```bash
-.venv/bin/python swe_cli.py doctor --online
-```
-
-当前适配器仅启用非思考模式，工具调用 ID/参数往返、Token/缓存 usage 和响应模型名均有真实验证。思考模式需要另外实现 `reasoning_content` 历史管理，当前配置为 enabled 时会明确拒绝。滚动别名不能完全固定服务端版本；实际响应模型字段保存在运行记录中。
-
-单任务默认人民币预算 **0.20 元**。配置使用 2026-11-11 官方高峰价格：每百万 Token 输入 2 元、缓存输入 0.04 元、输出 8 元。按 usage 和缓存计算费用，未知缓存按未缓存价格保守估算，空闲时段账单可能更低。这是请求前的应用预算，不是整账户或所有会话累计硬限额。美元费用保持未知，不通过猜测汇率换算。价格及分时规则见 [官方价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，快照见 [pricing-snapshot.json](reports/pricing-snapshot.json)。
-
-本次真实验证共 5 次请求：一次简短在线检查、两次工具往返和两次 Agent 请求，费用高峰价估算约 0.00616208 元，未核对服务商最终账单。Agent 生成了平均值函数和测试，因缺少 Docker 未执行验收，状态为 `sandbox_error`。
-
-`models.py` 定义统一协议；Qwen 适配位置仍为 `ReservedCloudModel`，使用 `configs/qwen-coder.toml`。代码专用模型要求仍待实际运行或教师豁免。参考：[DeepSeek 接入](https://api-docs.deepseek.com/zh-cn/)、[工具调用](https://api-docs.deepseek.com/zh-cn/guides/tool_calls/)、[Qwen-Coder](https://help.aliyun.com/zh/model-studio/qwen-coder)。
-
-## 沙箱准备
-
-安装并启动 Docker 后，在 **swe-cli/** 执行：
-
-```bash
-docker build --pull -t swe-assistant-sandbox:local -f docker/Dockerfile .
-docker image inspect swe-assistant-sandbox:local
-../.venv/bin/python -m pytest tests/test_docker_integration.py -m docker -q -ra
-```
-
-默认基底是 `python:3.14-slim`，本机没有构建验证该标签、架构或实际补丁版本。可使用 `--build-arg PYTHON_IMAGE=python:具体版本-slim@sha256:具体摘要` 固定基底；先确认镜像存在且支持本机架构。运行结果记录构建镜像 ID、架构，以及容器实际 Python/pytest 版本。构建时需要下载 pytest；运行任务时关闭网络。
-
-每次测试新建容器：非 root、无网络、只读根目录、只读任务挂载、CPU 1 核、内存 256 MiB、进程数 64、受限临时目录、移除 capabilities、禁止提升权限、超时强制清理。不挂载主目录、凭证或 Docker socket。输出并发读取并截断，避免无界日志占用。`.dockerignore` 只允许必要的 Docker 文件进入构建上下文。
-
-独立验收只复制 Python 代码产物，忽略模型测试；隐藏测试从单独目录只读挂载。禁止 pytest 配置、conftest、启动文件及 `pytest_plugins` 声明。可信 runner 预先导入 pytest，再导入候选模块；禁用自动插件与 conftest。零测试、全部跳过或超时均不算通过。
-
-这些限制适用于课程中的函数/小项目任务。Docker 不是绝对安全边界，Python 验收器也不抵御候选程序刻意篡改评分进程；未做对抗性安全认证。
+每次测试使用只读挂载、独立临时目录、非 root 用户、无网络、1 核 CPU、256 MiB 内存和 64 个进程的限制。只运行本地镜像，沙箱不可用时记录错误。独立验收仅复制 Python 实现，隐藏测试单独只读挂载。禁用额外 pytest 插件与配置。零测试、全部跳过和超时均不算通过。这些限制适用于小型课程任务，无法排除刻意干扰评分器的行为。
 
 ## 生成与修复
 
@@ -168,11 +191,12 @@ docker image inspect swe-assistant-sandbox:local
 ../.venv/bin/swe-assistant demo --case generate
 ../.venv/bin/swe-assistant demo --case average
 ../.venv/bin/swe-assistant demo --case search
+../.venv/bin/swe-assistant demo --case tdd
 ```
 
-响应脚本在 `examples/*/responses.json`，是预先编写的固定回放，**不具备通用生成能力，不计入正式评估**。文件工具执行和 Docker 测试是真实操作，不伪造测试结果。缺少 Docker 时演示停在 `sandbox_error` 并保留已有产物，不会假装修复成功。
+前三个示例读取 `examples/*/responses.json`，`tdd` 复用 `examples/buggy_search/ablation.json` 中的 Agent 轨迹，是预先编写的固定回放，**不具备通用生成能力，不计入正式评估**。文件工具执行和 Docker 测试是真实操作，不伪造测试结果。缺少 Docker 时演示停在 `sandbox_error` 并保留已有产物，不会假装修复成功。
 
-也可通过 `--config configs/mock.toml --script 路径.json` 运行自己的离线响应脚本。脚本中的工具调用使用 `{"id":"唯一ID","name":"工具名","arguments":{...}}`；可用工具为 `list_files`、`read_file`、`write_file`、`apply_patch`、`run_tests`，格式见 `tools.py`。`apply_patch` 使用精确的 `path/old/new`，要求 old 唯一匹配。
+也可通过 `--config configs/mock.toml --script 路径.json` 运行自己的离线响应脚本。脚本中的工具调用使用 `{"id":"唯一ID","name":"工具名","arguments":{...}}`；可用工具为 `list_files`、`read_file`、`write_file`、`apply_patch`、`search_files`、`check_syntax`、`run_tests`，格式见 [tools.py](src/swe_assistant/tools.py)。`apply_patch` 使用精确的 `path/old/new`，要求 old 唯一匹配。
 
 ## 测试驱动修复、变异测试与消融实验
 
@@ -197,12 +221,15 @@ docker image inspect swe-assistant-sandbox:local
 
 ## 固定数据与正式评估
 
+以下命令从 `swe-cli/` 运行。标准集有 20 道 HumanEval 和 10 道单文件修复题，多文件集有 4 道跨模块修复题。`extended` 将两套数据合并成同一份 34 题清单，统计时请勿再与另外两套重复累加。
+
 ```bash
-../.venv/bin/swe-assistant prepare-data --manifest data/eval_manifest.json
+../.venv/bin/swe-assistant prepare-data --suite standard
+../.venv/bin/swe-assistant prepare-data --suite multifile
+../.venv/bin/swe-assistant prepare-data --suite extended
 ../.venv/bin/swe-assistant validate-data --manifest data/eval_manifest.json
-../.venv/bin/swe-assistant evaluate --manifest data/eval_manifest.json --mode baseline --config configs/deepseek.toml
-../.venv/bin/swe-assistant evaluate --manifest data/eval_manifest.json --mode agent --config configs/deepseek.toml
-../.venv/bin/swe-assistant report --runs-dir runs --output reports/evaluation.md
+../.venv/bin/swe-assistant validate-data --manifest data/multifile_manifest.json
+../.venv/bin/swe-assistant validate-data --manifest data/extended_manifest.json
 ```
 
 HumanEval 来源于 [OpenAI 官方仓库](https://github.com/openai/human-eval)，固定提交 `b9453e8f1865df0a0057a1383767caa400acfbcf`，MIT 许可；原始 gzip 的 SHA-256 是 `b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef`。下载或本地导入均验证该哈希。固定种子 `20261111`，在按数字 ID 排序的 164 题中抽样 20 题。抽样清单与文件哈希保存在 `data/eval_manifest.plan.json`；准备命令会重新生成实际数据。该成绩只能称为 HumanEval 子集成绩。
@@ -211,16 +238,28 @@ HumanEval 来源于 [OpenAI 官方仓库](https://github.com/openai/human-eval)�
 
 HumanEval 适配器保存完整 prompt，要求模型生成完整 `solution.py`，独立 pytest wrapper 调用官方 `check(entry_point)`。10 个自定义 Bug 覆盖空输入、偶数中位数、0 阶乘、分块尾部、二分边界、稳定去重、参数校验、计数更新、闭区间相接、空白处理。正式任务与 `data/development_tasks.json` 的 5 个开发任务分离。
 
-正式运行前必须 `validate-data`：在同一镜像中验证参考实现通过，自定义初始 Bug 被验收检出，保存验证清单与镜像 ID。缺少验证、数据改变或镜像改变时阻止正式实验。目前本机只能验证仓库自行编写的自定义参考/断言，官方参考的 Docker 验收仍未执行。
+`validate-data` 会写入该清单旁的验证记录。每次验证要求参考实现通过，自定义初始缺陷被隐藏测试检出。相同内容和镜像 ID 的有效验证记录可以复用。变更清单、模型或提示词后应新建实验编号，避免混用历史批次。
 
-baseline 只做一次推理，要求 JSON `{"files":{"solution.py":"...","tests/test_solution.py":"..."}}`，控制程序保存后测试，不将失败结果反馈模型；agent 使用相同公开任务和采样配置，允许工具反馈与有限修复。两种格式和调用预算的差异必须在报告中说明。
+下面是**会产生模型费用**的正式实验示例。开始前先用开发集校准预算。为每次重复实验设置新的 `--experiment-id`，同一对照内使用相同编号和模型配置。
 
-每批次先保存预定全部任务及配置、清单哈希，单任务使用新 ID，不覆盖旧结果。独立验收在 Agent 结束后仅做一次，不再反馈。`report` 输出 Markdown/JSON/CSV，保留 API/环境/超时失败及未尝试任务的预定分母，排除模拟成绩，费用未知保持 `unknown`。配对比较要求同模型、任务指纹、数据清单和基础配置；重复实验不会自动选最好结果。
+```bash
+../.venv/bin/swe-assistant run-dev --config configs/qwen-coder.toml --limit 1
+../.venv/bin/swe-assistant evaluate --manifest data/extended_manifest.json --config configs/qwen-coder.toml --mode baseline --experiment-id qwen-r1
+../.venv/bin/swe-assistant evaluate --manifest data/extended_manifest.json --config configs/qwen-coder.toml --mode agent --experiment-id qwen-r1
+```
 
-## 课程交付
+可用 `--mode tools` 或 `--mode feedback` 单独运行中间组。四组统一运行用 `ablate --online --config configs/qwen-coder.toml --manifest data/extended_manifest.json`。单批 `evaluate` 在中断后可用原参数附加 `--resume <完整批次ID>` 继续。请保留未验收产物及其指纹。
 
-当前完成范围和剩余事项见 [implementation.md](reports/implementation.md)。[课程报告模板](reports/课程报告模板.md) 和 [PR 草稿](reports/PR草稿.md) 已预备；尚无真实模型成绩、完整真实案例截图或外部提交。学号、姓名、公开仓库归属和课程仓库 URL 待用户提供后填写。
+## 工作台与实验报告
 
-真实截图应在 API/Docker 接入后拍摄终端运行。项目不会生成伪造终端图片，也不会将模拟日志当作真实模型案例。没有创建公开仓库、发 PR 或向他人发送消息。
+```bash
+../.venv/bin/swe-assistant view --runs-dir runs --batches-only
+../.venv/bin/swe-assistant view --runs-dir runs --batches-only --export runs/overview.html
+../.venv/bin/swe-assistant report --runs-dir runs --output runs/summary.md
+```
 
-实现时核对的工具文档：[Typer 安装包](https://typer.tiangolo.com/tutorial/package/)、[pytest 插件控制](https://pytest.org/en/latest/how-to/plugins.html)、[Docker 运行约束](https://docs.docker.com/engine/containers/run/)。
+只读 `view` 服务默认使用 `127.0.0.1:8765`。按模型、批次、任务类型、模式和关键字筛选，查看开发测试失败与反思过程，点击文件名切换并排差异。点击「查看案例」打开详情，「导出此案例」下载只含该运行的 HTML。命令行等价方式为 `view --run-id <完整运行编号> --export runs/one.html`。`--batch-id` 可多次指定。报告另存同名 JSON 和 CSV。
+
+- 未按任务类型或关键字筛选时，批次通过率采用预定任务数作分母。按任务筛选后仅统计匹配到的运行。模拟回放单独展示，不计入真实模型成绩。
+- [课程报告](reports/SX2616069-朱玉杰-05-Software-Engineering.md) 使用 [2026-12-18 历史评测](reports/evaluation.md)。34 个配对任务中，旧版 Baseline 独立验收通过 30 个，Agent 通过 34 个，四个差额均为格式拒绝。两组在自定义修复题上均通过 14 个。迭代 5 至 7 尚未重跑等规模云端实验。
+- Git 忽略原始 `runs/`。新克隆可直接打开 [demo.html](reports/demo.html) 查看历史结果或使用 `demo --case tdd` 产生自己的本地记录。`reports/dashboard.html` 为旧版快照。[案例索引](reports/cases/README.md) 列出了截图、批次和本地复测证据。

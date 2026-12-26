@@ -1,14 +1,23 @@
 annotated-doc==0.0.6
 annotated-types==0.8.0
+bottle==0.13.5
 iniconfig==2.3.1
 markdown-it-py==4.3.0
 mdurl==0.1.2
 packaging==26.3
 pluggy==1.7.0
+proxy_tools==0.1.0
 pydantic==2.14.3
 pydantic_core==2.50.4
 Pygments==2.21.0
+pyobjc-core==13.1; sys_platform == "darwin"
+pyobjc-framework-Cocoa==13.1; sys_platform == "darwin"
+pyobjc-framework-Quartz==13.1; sys_platform == "darwin"
+pyobjc-framework-Security==13.1; sys_platform == "darwin"
+pyobjc-framework-UniformTypeIdentifiers==13.1; sys_platform == "darwin"
+pyobjc-framework-WebKit==13.1; sys_platform == "darwin"
 pytest==9.2.0
+pywebview==6.2.1
 rich==15.0.0
 setuptools==84.2.1
 shellingham==1.5.4

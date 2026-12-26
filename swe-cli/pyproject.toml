@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Python CLI 软件开发助手：受限工具、迭代修复与独立评估"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
-dependencies = ["typer==0.29.1"]
+dependencies = ["typer==0.29.1", "pywebview==6.2.1"]
 
 [project.optional-dependencies]
 dev = ["pytest==9.2.0"]
@@ -18,6 +18,9 @@ swe-assistant = "swe_assistant.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+swe_assistant = ["dashboard.html", "studio.html", "studio.css", "studio.js"]
 
 [tool.setuptools.data-files]
 "share/swe-assistant/configs" = ["configs/*.toml"]

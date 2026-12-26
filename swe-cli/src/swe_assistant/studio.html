@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务工作台 · 软件开发助手</title>
+<link rel="icon" href="data:,">
+<style>__STUDIO_CSS__</style>
+</head>
+<body>
+<nav class="rail" aria-label="主导航">
+  <div class="brand flex"><svg class="logo" viewBox="0 0 24 24"><path d="m7 6-6 6 6 6M17 6l6 6-6 6M14 3l-4 18"/></svg>软件开发助手</div>
+  <span class="category">开发</span>
+  <div class="types" role="group" aria-label="任务类型">
+        <button type="button" data-kind="generate" aria-pressed="true">
+          <svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>生成代码</button>
+        <button type="button" data-kind="fix" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M21 6a6 6 0 0 1-7.5 7.6l-7.2 7.2a2.4 2.4 0 0 1-3.4-3.4l7.2-7.2A6 6 0 0 1 18 3l-4 4 3 3Z"/></svg>修复项目</button>
+        <button type="button" data-kind="demo" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 8 5 4-5 4Z"/></svg>离线示例</button>
+      </div>
+  <span class="category">记录与分析</span>
+  <button data-page="records"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 .5 6M4 5v5h5m3-3v5l4 2"/></svg>历史记录</button>
+  <button data-page="analysis"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M8 16v-4m5 4V5m5 11V9"/></svg>实验分析</button>
+  <span class="category">配置</span>
+  <button class="native" data-page="models"><svg viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>模型设置</button>
+  <button data-page="environment"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v5m-5 0h10M7 8l2 2-2 2m5 0h4"/></svg>环境管理</button>
+  <div class="footnote"><span id="platform">本机工作台</span><small>Python · Docker</small></div>
+</nav>
+<div class="page">
+<header><div class="wrap between">
+  <div class="flex"><small>工作台</small><span aria-hidden="true">/</span><h1 id="title">生成代码</h1></div>
+  <div class="flex">
+    <button id="busyTask" hidden><i class="spinner"></i> 返回运行中任务</button>
+    <button type="button" id="check" class="flex" title="打开环境管理" aria-live="polite"><span id="docker">正在检测环境…</span>
+      <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+  </div>
+</div></header>
+<div id="alert" role="status" hidden></div>
+<main id="tasks" class="wrap">
+  <aside class="between" id="notice" hidden><span id="noticeText"></span>
+    <button class="native" id="quickAction" hidden>启动 Docker</button><button id="retry">重新检测</button></aside>
+  <section class="panel">
+    <div class="heading between"><h2 id="composerTitle">新建任务</h2><button class="hint" id="clear" type="button">
+      <svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1 6M4 5v6h6"/></svg>重置</button></div>
+    <form id="form" autocomplete="off">
+    <fieldset id="fields" disabled>
+      <div id="demoOptions" hidden>
+        <div class="field"><label for="example">选择示例</label>
+          <select id="example">
+            <option value="tdd">二分查找 · 测试驱动修复</option>
+            <option value="generate">平均值 · 生成函数与测试</option>
+            <option value="average">平均值 · 修复空列表错误</option>
+            <option value="search">二分查找 · 修复边界错误</option>
+          </select>
+        </div>
+        <div class="field"><span class="label">示例需求</span><p id="description"></p></div>
+        <small>使用固定的模型回复，在 Docker 中实际运行测试。无需 API 密钥，不产生模型费用。自定义需求请选「生成代码」或「修复项目」。</small>
+      </div>
+      <div class="field" id="prompt">
+        <div class="between"><label for="requirement" id="promptLabel">任务需求</label><small id="count">0 字</small></div>
+        <textarea id="requirement" rows="7" placeholder="描述想实现的功能、输入输出和边界条件。&#10;例如，编写一个合并重叠区间的 Python 函数，支持空列表，并用 pytest 覆盖边界情况。"></textarea>
+      </div>
+      <div class="field" id="entryField">
+        <label for="entry">入口函数名 <small>（可选）</small></label>
+        <input type="text" id="entry" placeholder="例如 merge_intervals" spellcheck="false">
+      </div>
+      <div id="uploads" hidden>
+        <div class="between"><span class="label">待修复的项目</span><button type="button" class="hint" id="remove" hidden>移除文件</button></div>
+        <div class="flex">
+          <input type="file" id="files" multiple accept=".py,.txt,.md,.json" hidden>
+          <input type="file" id="directory" webkitdirectory multiple hidden>
+          <button type="button" class="button" id="pickFiles">选择文件</button>
+          <button type="button" class="button" id="pickDir">选择文件夹</button>
+        </div>
+        <div id="selection"></div>
+        <label class="checkline"><input type="checkbox" id="tdd">测试驱动修复，先新增失败用例，再修复并重测</label>
+      </div>
+      <div class="field" id="online">
+        <div class="between"><label for="provider">云端模型</label><small id="budget"></small></div>
+        <div class="flex"><select id="provider"></select><button type="button" class="button native" id="configureModel">设置</button></div>
+      </div>
+      <label id="consent" class="checkline"><input type="checkbox" id="confirm">允许本次向所选模型发送需求及必要文件内容，可能产生费用。请勿提交密钥或敏感数据。</label>
+      <p id="formError" role="alert" class="error" hidden></p>
+      <button type="submit" class="button" id="run">
+        <svg viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z" fill="currentColor"/></svg><span id="action">运行任务</span>
+      </button>
+    </fieldset>
+    </form>
+  </section>
+  <section class="panel" id="right" tabindex="-1">
+    <div class="heading between"><h2>运行结果</h2><span class="tag" id="status" role="status">等待提交</span></div>
+    <div id="empty">
+      <svg class="art" viewBox="0 0 250 155" aria-hidden="true">
+        <defs>
+          <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r="1" fill="#c8d8e1" stroke="none"/></pattern>
+          <linearGradient id="card" x2=".2" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#f0f7fa"/></linearGradient>
+        </defs>
+        <rect width="250" height="145" fill="url(#dots)" stroke="none" rx="26"/>
+        <g stroke="#c1d4df" stroke-width="1.4">
+          <rect x="37" y="37" width="139" height="87" rx="10" transform="rotate(-9 107 87)" fill="#e6f0f6"/>
+          <rect x="61" y="21" width="143" height="101" rx="10" fill="url(#card)"/>
+          <path d="M61 43h143M79 59h21m-21 10h14m-14 10h22m-22 10h11" stroke-width="3"/>
+        </g>
+        <g fill="#84b2be" stroke="none"><circle cx="75" cy="32" r="2.4"/><circle cx="84" cy="32" r="2.4"/><circle cx="93" cy="32" r="2.4"/></g>
+        <path d="m132 65-12 11 12 11m25-22 12 11-12 11m-8-28-9 34" stroke="#247d73" stroke-width="4"/>
+        <circle cx="188" cy="113" r="24" fill="#087863" stroke="white" stroke-width="4"/>
+        <path d="m178 113 7 7 13-15" stroke="white" stroke-width="3"/>
+      </svg>
+      <h3>等待运行任务</h3>
+      <p>提交后，在这里查看执行进度、代码和测试结果。</p>
+      <button class="button" id="try" type="button">试试离线示例 <span aria-hidden="true">→</span></button>
+    </div>
+    <div id="live" hidden>
+      <div class="between"><span class="flex"><i class="spinner"></i><strong id="phase"></strong></span><button id="stop">停止任务</button></div>
+      <small id="runningTask"></small><ol id="steps"></ol>
+    </div>
+    <div id="jobError" hidden><p class="error" role="alert" id="message"></p>
+      <button class="button native" id="reviewModel" hidden>打开模型设置</button>
+    </div>
+    <div id="result" hidden>
+      <div class="summary">
+        <div class="between"><small id="meta"></small><a target="_blank" rel="noopener" id="trace">查看完整轨迹 ↗</a></div>
+        <h3 id="request"></h3><p id="reason"></p>
+      </div>
+      <div class="stats">
+        <div><small>开发测试通过</small><strong id="passed"></strong></div>
+        <div><small>测试次数</small><strong id="rounds"></strong></div>
+        <div><small>运行时间</small><strong id="elapsed"></strong></div>
+        <div><small>估算费用</small><strong id="cost"></strong></div>
+      </div>
+      <div class="tabs flex" role="group" aria-label="输出内容">
+        <button data-tab="code">文件预览</button><button data-tab="patch">代码变更</button>
+        <button data-tab="tests">测试记录</button><button data-tab="events">执行过程</button>
+      </div>
+      <div class="editor" id="editor">
+        <div class="toolbar between"><select id="filename" aria-label="选择文件"></select><span id="patchName">changes.patch</span>
+          <button id="copy">复制</button><button id="save">下载</button></div>
+        <pre id="code" tabindex="0"></pre>
+      </div>
+      <ol class="events" id="events" hidden></ol>
+      <small id="warnings" hidden></small><small id="location"></small>
+    </div>
+    <div id="recent" hidden><p>最近的单次任务</p><div id="recentList"></div></div>
+  </section>
+
+</main>
+<section id="models" class="subpage wrap" hidden>
+  <div class="sectionHeading"><div class="between"><h2>模型与费用</h2><button class="returnToTask">返回任务工作台 →</button></div>
+    <p>切换提供商以管理各自的凭证和任务限额。只有确认运行或在线测试时才会请求模型。</p></div>
+  <div class="settingsGrid">
+    <section class="panel">
+      <div class="heading between"><h3>模型凭证</h3><span class="tag" id="keyState">读取中</span></div>
+      <div class="pad">
+        <div class="field"><label for="modelChoice">选择模型</label><select id="modelChoice"></select></div>
+        <div class="field"><label for="newKey">API Key</label>
+          <input type="password" id="newKey" autocomplete="new-password" maxlength="4096" placeholder="输入新密钥" spellcheck="false">
+          <small id="keySource"></small>
+        </div>
+        <div class="flex"><button id="storeKey" class="button primary">保存密钥</button><button class="button danger" id="deleteKey">删除已保存密钥</button></div>
+        <div class="rule"></div>
+        <div class="between"><label>连接状态</label><small id="connection">尚未测试</small></div>
+        <small>仅向所选服务商发送一次简短请求，最多 16 个输出 Token，可能计费。不会发送项目文件。</small>
+        <button class="button" id="probe">在线测试连接</button>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="heading between"><h3>单次任务限额</h3><small id="defaultModel"></small></div>
+      <form class="pad" id="limitsForm">
+        <div class="field"><label for="budgetInput">人民币预算（元）</label><input type="number" id="budgetInput" required step="0.01" min="0"></div>
+        <div class="field"><label for="callInput">最大模型调用次数</label><input type="number" id="callInput" required step="1" min="1"></div>
+        <div class="field"><label for="repairInput">最大自动修复次数</label><input type="number" id="repairInput" required step="1" min="0"></div>
+        <small>包含重试调用。按项目价格估算费用，实际账单以服务商为准。设为零元时禁止发起在线模型请求。</small>
+        <button class="button primary" id="applyLimits" type="submit">保存限额并设为默认模型</button>
+      </form>
+    </section>
+  </div>
+</section>
+<section id="environment" class="subpage wrap" hidden>
+  <div class="sectionHeading"><h2>本地运行环境</h2><p>生成的代码只在断网 Docker 沙箱中执行。启动助手和浏览记录无需启动 Docker。</p></div>
+  <section class="panel environmentBox">
+    <div class="heading between"><h3>环境状态</h3><button id="refreshEnv" class="flex"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-1 6M20 5v6h-6"/></svg>重新检测</button></div>
+    <div class="pad">
+      <div class="between"><div><h3 id="engine">Docker</h3><small id="engineDetail"></small></div><span id="engineState" class="tag">检测中</span></div>
+      <div class="flex native"><button id="startEngine" class="button primary" disabled>启动 Docker</button>
+        <button id="stopEngine" class="button danger" disabled>停止 Docker</button></div>
+      <div class="rule"></div>
+      <div class="between"><div><h3>测试镜像</h3><small id="imageName"></small></div><span id="imageState" class="tag">检测中</span></div>
+      <div class="flex native"><button id="buildImage" class="button" disabled>构建镜像</button><small>首次构建可能需要联网下载依赖。</small></div>
+      <p class="info" id="envDetail" role="status"></p>
+      <small class="native">停止 Docker 会影响该实例上的其他容器。关闭助手会保留当前 Docker 状态。</small>
+      <button class="returnToTask">返回任务工作台 →</button>
+    </div>
+  </section>
+</section>
+<section id="records" class="subpage wrap" hidden>
+  <div class="sectionHeading between"><div><h2>历史记录</h2><p>打开单次运行的代码、测试与补丁。批量评测请前往实验分析。</p></div><button id="refreshRuns">刷新记录</button></div>
+  <section class="panel pad">
+    <input type="text" id="search" placeholder="搜索需求、任务编号或运行编号" aria-label="搜索历史任务">
+    <div class="runList" id="historyList"></div>
+  </section>
+</section>
+<section id="analysis" class="wrap" hidden>
+  <div class="between"><button class="returnToTask">← 返回任务工作台</button><button id="allAnalysis">全部实验</button></div>
+  <p role="status" id="loadingAnalysis">正在读取实验记录…</p>
+  <iframe id="reportFrame" title="实验看板" sandbox="allow-scripts allow-downloads"></iframe>
+</section>
+<footer><span id="footerModel">正在初始化工作台…</span><span id="footerInfo"></span></footer>
+</div>
+<script type="module">__STUDIO_JS__</script>
+</body>
+</html>

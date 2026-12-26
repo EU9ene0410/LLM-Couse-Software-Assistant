@@ -61,11 +61,11 @@ class Recorder:
             json.dumps(self.clean(asdict(result)), indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def load_results(runs_dir: Path):
+def load_results(runs_dir: Path, *, directories: dict[str, Path] | None = None):
     rows = []
     errors = []
     for path in sorted(runs_dir.rglob("result.json")):
-        if "workspace" in path.relative_to(runs_dir).parts:
+        if "workspace" in path.relative_to(runs_dir).parts or path.is_symlink():
             continue
         try:
             row = json.loads(path.read_text(encoding="utf-8"))
@@ -80,6 +80,8 @@ def load_results(runs_dir: Path):
                     row["independent_duration"] = 0.0
             if row.get("total_duration") is None and row["independent_duration"] is not None:
                 row["total_duration"] = row["duration"] + row["independent_duration"]
+            if directories is not None:
+                directories[row["run_id"]] = path.parent
             rows.append(row)
         except (OSError, ValueError, TypeError) as exc:
             errors.append(f"{path}: {exc}")
@@ -89,11 +91,12 @@ def load_results(runs_dir: Path):
     return rows, errors
 
 
-def selected_runs(runs_dir: Path, batches_only: bool, batch_ids: list[str] | None):
-    rows, errors = load_results(runs_dir)
+def selected_runs(runs_dir: Path, batches_only: bool, batch_ids: list[str] | None,
+                  *, directories: dict[str, Path] | None = None):
+    rows, errors = load_results(runs_dir, directories=directories)
     batches = []
     for path in sorted(runs_dir.rglob("batch.json")):
-        if "workspace" in path.relative_to(runs_dir).parts:
+        if "workspace" in path.relative_to(runs_dir).parts or path.is_symlink():
             continue
         try:
             batch = json.loads(path.read_text(encoding="utf-8"))

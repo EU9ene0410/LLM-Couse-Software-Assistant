@@ -80,6 +80,13 @@ def load_credential(name: str) -> str:
     return key
 
 
+def has_saved_credential(name: str) -> bool:
+    """Report the presence of a venv entry without caching or disclosing its value."""
+    _validate_name(name)
+    path = credential_path()
+    return path is not None and name in _read_store(path)
+
+
 def _write_store(path, data):
     fd, temporary = tempfile.mkstemp(prefix=".credentials-", dir=path.parent)
     try:

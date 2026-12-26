@@ -66,19 +66,23 @@ def _staging_root() -> Path:
 
 
 class DockerSandbox:
-    def __init__(self, image="swe-assistant-sandbox:local"):
+    def __init__(self, image="swe-assistant-sandbox:local", *, context=None):
         self.image = image
+        self.command = ["docker", "--context", context] if context else ["docker"]
+        self.daemon_ready = False
         self.metadata = {"image": image, "verified": False}
 
     def check(self):
+        self.daemon_ready = False
         if not shutil.which("docker"):
             return False, "未安装 Docker；不会在宿主机运行生成的代码"
         try:
-            server = subprocess.run(["docker", "version", "--format", "{{.Server.Version}}"],
+            server = subprocess.run([*self.command, "version", "--format", "{{.Server.Version}}"],
                                     capture_output=True, text=True, timeout=5)
             if server.returncode:
                 return False, "Docker daemon 不可用，请先启动 Docker"
-            inspect = subprocess.run(["docker", "image", "inspect", self.image, "--format", "{{json .}}"],
+            self.daemon_ready = True
+            inspect = subprocess.run([*self.command, "image", "inspect", self.image, "--format", "{{json .}}"],
                                      capture_output=True, text=True, timeout=5)
             if inspect.returncode:
                 return False, f"沙箱镜像不存在，请构建 {self.image}"
@@ -140,7 +144,7 @@ class DockerSandbox:
                     return ToolResult("", False, stderr="未生成开发测试或未提供独立验收测试", exit_code=5, error_kind="zero_tests")
                 (harness / "runner.py").write_text(RUNNER, encoding="utf-8")
                 (harness / "pytest.ini").write_text("[pytest]\naddopts =\n", encoding="utf-8")
-                command = ["docker", "run", "--rm", "--pull=never", "--name", name,
+                command = [*self.command, "run", "--rm", "--pull=never", "--name", name,
                            "--network=none", "--user=65534:65534", "--cap-drop=ALL",
                            "--security-opt=no-new-privileges", "--cpus=1", "--memory=256m",
                            "--memory-swap=256m", "--pids-limit=64", "--read-only", "--log-driver=none",
@@ -177,7 +181,7 @@ class DockerSandbox:
                         process.wait(timeout=5)
                         raise
                     finally:
-                        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=5)
+                        subprocess.run([*self.command, "rm", "-f", name], capture_output=True, timeout=5)
                         for thread in threads:
                             thread.join(timeout=5)
                     length, err_len = sizes

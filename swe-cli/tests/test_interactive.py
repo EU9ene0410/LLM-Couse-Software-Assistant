@@ -20,10 +20,9 @@ def capture_tasks(monkeypatch, tmp_path, status="completed"):
     return tasks
 
 
-@pytest.mark.parametrize("command", [[], ["interactive"]])
 @pytest.mark.parametrize("exit_word", ["0", "exit", "quit"])
-def test_default_and_explicit_entry_exit_cleanly(command, exit_word):
-    result = runner.invoke(app, command, input=exit_word + "\n")
+def test_terminal_entry_exits_cleanly(exit_word):
+    result = runner.invoke(app, ["interactive"], input=exit_word + "\n")
     assert result.exit_code == 0 and "交互模式" in result.output
     assert "1. 根据需求生成代码" in result.output and "已退出" in result.output
 
