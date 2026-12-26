@@ -20,7 +20,7 @@ swe-assistant = "swe_assistant.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-swe_assistant = ["dashboard.html", "studio.html", "studio.css", "studio.js"]
+swe_assistant = ["dashboard.html", "studio.html", "studio.css", "studio.js", "studio_results.js"]
 
 [tool.setuptools.data-files]
 "share/swe-assistant/configs" = ["configs/*.toml"]

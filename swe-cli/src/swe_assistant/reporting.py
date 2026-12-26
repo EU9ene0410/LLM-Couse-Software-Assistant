@@ -16,8 +16,9 @@ def now():
 
 
 class Recorder:
-    def __init__(self, directory: Path, secret_envs: tuple[str, ...] = ()):
+    def __init__(self, directory: Path, secret_envs: tuple[str, ...] = (), *, on_event=None):
         self.directory = directory
+        self.on_event = on_event
         self.secret_envs = tuple(name for name in secret_envs if isinstance(name, str) and name)
         self._initial_secrets = self._collect_secrets()
 
@@ -55,6 +56,8 @@ class Recorder:
         row = self.clean({"time": now(), "event": event, **payload})
         with (self.directory / "events.jsonl").open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+        if self.on_event is not None:
+            self.on_event(row)
 
     def result(self, result):
         (self.directory / "result.json").write_text(

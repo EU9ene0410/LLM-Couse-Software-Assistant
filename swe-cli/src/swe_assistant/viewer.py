@@ -29,9 +29,86 @@ def _counts(result):
     return {key: result[key] for key in ("ok", "collected", "passed", "error_kind") if key in result}
 
 
-def _details(directory: Path):
-    detail = {"requirement": "", "kind": "", "events": [], "revisions": [], "patch": "", "warnings": []}
-    events = detail["events"]
+def _failure(ev):
+    # A single pytest diagnostic is enough. Do not forward arbitrary output.
+    lines = (str(ev.get("stdout", "")) + "\n" + str(ev.get("stderr", ""))).splitlines()
+    for prefixes in (("FAILED ", "ERROR "), ("E   ", "SyntaxError:", "ImportError:", "ModuleNotFoundError:")):
+        for line in lines:
+            if line.lstrip().startswith(prefixes):
+                return line.strip()[:280]
+    ids = ev.get("failed_ids")
+    return str(ids[0])[:280] if isinstance(ids, list) and ids else ""
+
+
+class Timeline:
+    """Project local audit records into the same public steps live and on replay."""
+    def __init__(self, *, studio=False):
+        self.studio = studio
+        self.events = []
+        self.revisions = []
+        self.pending = {}
+        self.model = None
+        self.failed = False
+
+    def observe(self, ev):
+        event = ev.get("event")
+        if event == "tool_call":
+            args = ev.get("arguments")
+            args = args if isinstance(args, dict) else {}
+            name = ev.get("name")
+            if name == "run_tests":
+                step = {"event": "test"}
+            else:
+                step = {"event": event, "name": name, "path": str(args.get("path", ""))[:1024]}
+            self.pending[ev.get("id")] = (step, args)
+            self.events.append(step)
+        elif event == "tool_result":
+            step, args = self.pending.pop(ev.get("call_id"), ({}, {}))
+            if not step and "collected" in ev:  # Older controller-initiated tests
+                step = {"event": "test"}
+                self.events.append(step)
+            if not step:
+                return
+            step["ok"] = ev.get("ok")
+            if step["event"] == "test":
+                step.update(_counts(ev))
+                self.failed = not ev.get("ok")
+                if self.failed:
+                    step["failure"] = _failure(ev)
+            elif not ev.get("ok"):
+                step["error_kind"] = ev.get("error_kind", "")
+            elif step["name"] == "apply_patch":
+                revision = {k: str(args.get(k, ""))[:6000] for k in ("path", "old", "new")}
+                if self.failed:
+                    self.revisions.append(revision)
+                if self.studio:
+                    step["before"] = revision["old"][:400]
+                    step["after"] = revision["new"][:400]
+        elif event in EVENT_FIELDS:
+            if event == "finished":
+                if self.model is not None:
+                    self.model["ok"] = False
+                for step, _ in self.pending.values():
+                    step.update(ok=False, error_kind="interrupted")
+            self.events.append({"event": event, **{k: ev[k] for k in EVENT_FIELDS[event] if k in ev}})
+        elif self.studio and event == "model_request":
+            self.model = {"event": "model", "call": ev.get("call")}
+            self.events.append(self.model)
+        elif self.studio and event in ("model_response", "api_error") and self.model is not None:
+            usage = ev.get("usage")
+            usage = usage if isinstance(usage, dict) else {}
+            self.model.update(ok=event == "model_response" and ev.get("finish_reason", "stop") in ("stop", "tool_calls"),
+                              input=usage.get("input"), output=usage.get("output"))
+            self.model = None
+        elif self.studio and event == "repair":
+            self.events.append({"event": event, "count": ev.get("count"), "kind": ev.get("kind"),
+                                "path": ev.get("path")})
+
+
+def _details(directory: Path, *, studio=False):
+    timeline = Timeline(studio=studio)
+    detail = {"requirement": "", "kind": "", "events": timeline.events, "revisions": timeline.revisions,
+              "patch": "", "warnings": []}
     patch = directory / "changes.patch"
     if patch.is_file() and not patch.is_symlink():
         with patch.open(encoding="utf-8", errors="replace") as stream:
@@ -43,8 +120,6 @@ def _details(directory: Path):
     if not path.is_file() or path.is_symlink():
         detail["warnings"].append("缺少可读取的事件日志")
         return detail
-    pending = {}
-    failed = False
     with path.open(encoding="utf-8", errors="replace") as stream:
         for line in stream:
             try:
@@ -63,30 +138,8 @@ def _details(directory: Path):
                 if len(requirement) > 4000:
                     detail["warnings"].append("仅显示需求前 4,000 个字符")
                 detail["kind"] = task.get("kind", "")
-            elif event == "tool_call":
-                args = ev.get("arguments") or {}
-                if not isinstance(args, dict):
-                    args = {}
-                call = {"event": event, "name": ev.get("name"), "path": args.get("path", "")}
-                pending[ev.get("id")] = (call, args)
-                if call["name"] != "run_tests":
-                    events.append(call)
-            elif event == "tool_result":
-                call, args = pending.pop(ev.get("call_id"), ({}, {}))
-                if call:
-                    call["ok"] = ev.get("ok")
-                if call.get("name") == "run_tests" or (not call and "collected" in ev):
-                    failed = not ev.get("ok")
-                    entry = {"event": "test", **_counts(ev)}
-                    if failed:
-                        entry["failure"] = next((s[:280] for s in ev.get("stdout", "").splitlines()
-                                                 if s.startswith(("FAILED ", "ERROR "))), "")
-                    events.append(entry)
-                elif failed and ev.get("ok") and call.get("name") == "apply_patch":
-                    # A final unified patch alone loses edits to newly generated tests.
-                    detail["revisions"].append({k: str(args.get(k, ""))[:6000] for k in ("path", "old", "new")})
-            elif event in EVENT_FIELDS:
-                events.append({"event": event, **{key: ev[key] for key in EVENT_FIELDS[event] if key in ev}})
+            else:
+                timeline.observe(ev)
     return detail
 
 

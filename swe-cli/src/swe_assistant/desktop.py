@@ -1,5 +1,7 @@
 """Native desktop entry point. No web server, shell or arbitrary host-path API."""
+import os
 import secrets
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -37,7 +39,38 @@ class Desktop:
         # The native chooser supplies the path. Never accept a host path from JS.
         return _upload(files, selected)
 
+    def _save_project(self, run_id):
+        from webview import FileDialog
+        data = self.studio.archive(run_id)
+        selected = self.window.create_file_dialog(
+            FileDialog.SAVE, save_filename=f"project-{run_id[:8]}.zip", file_types=("ZIP (*.zip)",))
+        if not selected:
+            return False
+        path = Path(selected if isinstance(selected, str) else selected[0])
+        if path.suffix.lower() != ".zip":
+            path = path.with_name(path.name + ".zip")
+        try:
+            with path.open("xb") as stream:
+                stream.write(data)
+        except FileExistsError:
+            raise ValueError("文件已存在，请换一个 ZIP 文件名。") from None
+        return True
+
+    def _open_result(self, run_id):
+        directory, _ = self.studio._read(run_id)
+        if sys.platform == "win32":
+            os.startfile(directory)
+        else:
+            opener = "/usr/bin/open" if sys.platform == "darwin" else "xdg-open"
+            env = {k: v for k, v in os.environ.items() if k not in {"DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY"}}
+            subprocess.run([opener, str(directory)], check=True, timeout=10, capture_output=True, env=env)
+        return True
+
     def _change(self, route, body):
+        if route in ("archive", "open-result"):
+            if set(body) != {"id"}:
+                raise ValueError("仅接受运行编号")
+            return self._save_project(body["id"]) if route == "archive" else self._open_result(body["id"])
         name = body.get("provider")
         if route == "environment":
             return self.runtime.perform(self._image(name), body.get("action"), body.get("confirm"))
@@ -77,6 +110,8 @@ class Desktop:
             return studio.recent(limit=None)
         if route.startswith("runs/"):
             return studio.result(route.removeprefix("runs/"))
+        if route.startswith("draft/"):
+            return studio.draft(route.removeprefix("draft/"))
         if route == "folder":
             return self._folder()
         if route.startswith("settings/"):

@@ -89,7 +89,9 @@
     </form>
   </section>
   <section class="panel" id="right" tabindex="-1">
-    <div class="heading between"><h2>运行结果</h2><span class="tag" id="status" role="status">等待提交</span></div>
+    <div class="heading between"><h2>运行结果</h2><div class="flex">
+      <button id="expand" class="hint" aria-pressed="false" hidden>展开查看</button>
+      <span class="tag" id="status" role="status">等待提交</span></div></div>
     <div id="empty">
       <svg class="art" viewBox="0 0 250 155" aria-hidden="true">
         <defs>
@@ -113,7 +115,15 @@
     </div>
     <div id="live" hidden>
       <div class="between"><span class="flex"><i class="spinner"></i><strong id="phase"></strong></span><button id="stop">停止任务</button></div>
-      <small id="runningTask"></small><ol id="steps"></ol>
+      <small id="runningTask"></small>
+      <div class="stats">
+        <div><small>模型请求 / 上限</small><strong id="liveCalls">—</strong></div>
+        <div><small>输入 / 输出 Token</small><strong id="liveTokens">—</strong></div>
+        <div><small>已用时间</small><strong id="liveTime">—</strong></div>
+        <div><small>估算费用</small><strong id="liveCost">—</strong></div>
+      </div>
+      <div class="between"><h3>执行过程</h3><small id="liveTests"></small></div>
+      <ol id="steps" class="events" aria-label="实时执行过程"></ol>
     </div>
     <div id="jobError" hidden><p class="error" role="alert" id="message"></p>
       <button class="button native" id="reviewModel" hidden>打开模型设置</button>
@@ -124,19 +134,30 @@
         <h3 id="request"></h3><p id="reason"></p>
       </div>
       <div class="stats">
-        <div><small>开发测试通过</small><strong id="passed"></strong></div>
+        <div><small>开发测试通过</small><strong id="passed"></strong><div id="rate"></div></div>
         <div><small>测试次数</small><strong id="rounds"></strong></div>
         <div><small>运行时间</small><strong id="elapsed"></strong></div>
         <div><small>估算费用</small><strong id="cost"></strong></div>
+      </div>
+      <div class="actions flex">
+        <button id="reuse">复用需求</button><button id="rerun">重新运行</button>
+        <button id="openResult" class="native">打开目录</button>
+        <button id="archive" class="button">导出 ZIP</button>
       </div>
       <div class="tabs flex" role="group" aria-label="输出内容">
         <button data-tab="code">文件预览</button><button data-tab="patch">代码变更</button>
         <button data-tab="tests">测试记录</button><button data-tab="events">执行过程</button>
       </div>
       <div class="editor" id="editor">
-        <div class="toolbar between"><select id="filename" aria-label="选择文件"></select><span id="patchName">changes.patch</span>
-          <button id="copy">复制</button><button id="save">下载</button></div>
-        <pre id="code" tabindex="0"></pre>
+        <div class="toolbar flex">
+          <button id="treeToggle" aria-controls="tree" aria-expanded="true" title="展开或收起项目目录">目录</button>
+          <select id="filename" aria-label="选择文件"></select>
+          <select id="diffFile" aria-label="选择变更文件" hidden></select>
+          <span id="patchName" hidden>changes.patch</span>
+          <button id="diffMode" hidden>统一补丁</button><button id="copy">复制</button><button id="save">下载</button>
+        </div>
+        <div class="source"><nav id="tree" aria-label="项目文件"></nav><pre id="code" tabindex="0"></pre></div>
+        <div id="compare" tabindex="0" hidden></div>
       </div>
       <ol class="events" id="events" hidden></ol>
       <small id="warnings" hidden></small><small id="location"></small>
@@ -194,7 +215,7 @@
   </section>
 </section>
 <section id="records" class="subpage wrap" hidden>
-  <div class="sectionHeading between"><div><h2>历史记录</h2><p>打开单次运行的代码、测试与补丁。批量评测请前往实验分析。</p></div><button id="refreshRuns">刷新记录</button></div>
+  <div class="sectionHeading between"><div><h2>历史记录</h2><p>打开单次任务可复用需求、重新运行或导出项目。批量评测请前往实验分析。</p></div><button id="refreshRuns">刷新记录</button></div>
   <section class="panel pad">
     <input type="text" id="search" placeholder="搜索需求、任务编号或运行编号" aria-label="搜索历史任务">
     <div class="runList" id="historyList"></div>

@@ -151,9 +151,10 @@ def _failure_signature(outcome) -> str:
 
 
 class Agent:
-    def __init__(self, config: AgentConfig, model, sandbox, runs_dir: Path, progress=None):
+    def __init__(self, config: AgentConfig, model, sandbox, runs_dir: Path, progress=None, *, on_event=None):
         self.config, self.model, self.sandbox, self.runs_dir = config, model, sandbox, runs_dir
         self.progress = progress or (lambda text: None)
+        self.on_event = on_event
 
     def run(self, task: Task, mode="agent", batch_id=None, *, tdd=False, cancelled=None):
         arm = select_arm(mode, tdd)
@@ -167,7 +168,7 @@ class Agent:
                            model_backend=getattr(self.model, "backend_kind", "external"),
                            task_fingerprint=hashlib.sha256(json.dumps(task.public_dict(), sort_keys=True).encode()).hexdigest(),
                            environment={"python": sys.version, "executable": sys.executable, "platform": platform.platform()})
-        recorder = Recorder(directory, secret_envs=(self.config.api_key_env,))
+        recorder = Recorder(directory, secret_envs=(self.config.api_key_env,), on_event=self.on_event)
         tools = FileTools(directory / "workspace", self.sandbox)
         public = task.public_dict()
         prompt = BASELINE_SYSTEM
@@ -207,6 +208,12 @@ class Agent:
                 raise StopRun("interrupted", "已停止任务，保留当前日志和产物")
             if remaining() <= 0:
                 raise StopRun("limit_reached", "达到任务时间上限")
+
+        def update_usage():
+            result.input_tokens, result.output_tokens, result.cached_tokens = [
+                v if known and result.calls else None for v, known in zip(token_totals, token_known)]
+            priced = self.config.input_cny_per_million is not None and self.config.output_cny_per_million is not None
+            result.estimated_cost_cny = spent_cny if all_usage_known and result.calls and priced else None
 
         def request():
             nonlocal spent, spent_cny, all_usage_known, output_charge
@@ -286,9 +293,12 @@ class Agent:
                     estimate.calibrate(messages, response.input_tokens, input_bytes)
                 if response.response_model:
                     result.response_model = response.response_model
+                update_usage()
                 recorder.event("model_response", content=response.content[:12000], content_truncated=len(response.content) > 12000,
                                tool_calls=[asdict(c) for c in response.tool_calls],
                                usage={"input": response.input_tokens, "output": response.output_tokens, "cached": response.cached_tokens},
+                               totals={"input_tokens": result.input_tokens, "output_tokens": result.output_tokens,
+                                       "estimated_cost_cny": result.estimated_cost_cny},
                                response_model=response.response_model, request_id=response.request_id, finish_reason=response.finish_reason)
                 if response.finish_reason == "length":
                     raise StopRun("limit_reached", "模型输出达到 Token 上限，已拒绝执行不完整工具调用")
@@ -343,7 +353,9 @@ class Agent:
                 return False, None
             controller_check = None
             if tools.last_test is None or tools.fingerprint() != tools.last_test_fingerprint:
-                controller_check = test(ToolCall("controller-" + uuid.uuid4().hex, "run_tests", {}))
+                call = ToolCall("controller-" + uuid.uuid4().hex, "run_tests", {})
+                recorder.event("tool_call", **asdict(call), controller=True)
+                controller_check = test(call)
             ok = bool(tools.last_test and tools.last_test.ok and tools.last_test.collected > 0)
             if gate and gate.evidence["state"] != "verified":
                 return False, controller_check
@@ -449,6 +461,7 @@ class Agent:
                             repair_started = True
                         elif result.repair_types[-1] != kind:
                             result.repair_types[-1] = "mixed"
+                        recorder.event("repair", count=result.repairs, kind=kind, path=output.changed_path)
                     messages.append(tools.history_message(output))
                 if gate and not gate.reproduced and any(c.name == "run_tests" for c in calls):
                     messages.append({"role": "user", "content": "尚未复现。请核查新增用例，收集错误、超时和已有测试失败均不能作为复现证据。"})
@@ -477,11 +490,8 @@ class Agent:
             result.status, result.stop_reason = "invalid_task", str(exc)
         finally:
             result.duration = time.monotonic() - started
-            result.input_tokens, result.output_tokens, result.cached_tokens = [v if k else None for v, k in zip(token_totals, token_known)]
-            if result.calls == 0:
-                result.input_tokens = result.output_tokens = result.cached_tokens = None
+            update_usage()
             result.estimated_cost_usd = spent if all_usage_known and result.calls and self.config.input_usd_per_million is not None and self.config.output_usd_per_million is not None else None
-            result.estimated_cost_cny = spent_cny if all_usage_known and result.calls and self.config.input_cny_per_million is not None and self.config.output_cny_per_million is not None else None
             result.environment["sandbox"] = getattr(self.sandbox, "metadata", {})
             try:
                 current = file_map(tools.root)

@@ -1,16 +1,19 @@
 """Browser entry, offline tasks and protections for local web submissions."""
 from http.client import HTTPConnection
+from io import BytesIO
 import errno
 import json
 import socket
 from threading import Event, Thread
 from unittest.mock import MagicMock
+from zipfile import ZipFile
 
 import pytest
 from typer.testing import CliRunner
 
 from swe_assistant import cli, web
-from swe_assistant.models import ToolResult
+from swe_assistant.costs import estimate_cny
+from swe_assistant.models import ModelResponse, ToolCall, ToolResult
 from swe_assistant.providers import ScriptedModel
 
 
@@ -123,8 +126,99 @@ def test_manual_generation_with_local_double(studio, monkeypatch):
     assert studio.recent()[0]["title"] == MANUAL["requirement"]
     assert any("执行开发测试" in line for line in job["log"])
     assert 'test-only-key' not in json.dumps(row)
+    assert studio.draft(row["run_id"])["entry_point"] == "average"
+    assert job["input_tokens"] is job["estimated_cost_cny"] is None
     task, tdd = web.manual_task({**MANUAL, "kind": "fix", "tdd": True, "files": {"src/code.py": "x=1"}}, studio.runs)
     assert tdd and task.entry_point == "" and task.initial_files == {"src/code.py": "x=1"}
+
+
+def test_live_usage_failure_repair_and_replay(studio, monkeypatch):
+    paused, release = Event(), Event()
+    model = MagicMock()
+    model.backend_kind = "test"
+    secret = "secret-test-value"
+    monkeypatch.setenv("DEEPSEEK_API_KEY", secret)
+    monkeypatch.setattr(web, "create_model", lambda _: model)
+    def answer(*args, **kwargs):
+        paused.set()
+        assert release.wait(5)
+        return ModelResponse("[现象] 返回 0\n[根因] 返回常量\n[假设] 修改返回值\nPRIVATE_MODEL",
+                             [ToolCall("patch", "apply_patch", {"path": "src/f.py", "old": "0", "new": "1"}),
+                              ToolCall("after", "run_tests", {})], 50, 7, 0)
+
+    replies = iter([ModelResponse("PRIVATE_MODEL", [ToolCall("read", "read_file", {"path": "src/f.py"}),
+                                                    ToolCall("before", "run_tests", {})], 120, 9, 20),
+                    answer, ModelResponse("PRIVATE_MODEL", [], 10, 2, 0)])
+    def complete(*args, **kwargs):
+        value = next(replies)
+        return value() if callable(value) else value
+    model.complete.side_effect = complete
+    outcomes = iter([ToolResult("", False, stdout="PRIVATE_OUTPUT\nFAILED test_f.py::test_f - " + secret,
+                                collected=2, passed=1, error_kind="failed_tests"),
+                     ToolResult("", True, collected=2, passed=2)])
+    monkeypatch.setattr(web.DockerSandbox, "run", lambda *a, **kw: next(outcomes))
+    files = {"src/f.py": "def f(): return 0\n", "test_f.py": "def test_f(): pass\n"}
+    body = {**MANUAL, "kind": "fix", "files": files, "requirement": "修复" * 2200}
+    studio.start(body)
+    try:
+        assert paused.wait(5)
+        live = studio.snapshot()
+        assert live["state"] == "running" and live["duration"] > 0 and live["calls"] == 2
+        assert (live["input_tokens"], live["output_tokens"]) == (120, 9)
+        assert live["estimated_cost_cny"] == estimate_cny(studio.configs["deepseek"], 120, 9, 20)
+        assert live["events"][1]["name"] == "read_file"
+        assert live["events"][-2]["failure"] == "FAILED test_f.py::test_f - [REDACTED]"
+        assert "PRIVATE_" not in str(live) and secret not in str(live)
+    finally:
+        release.set()
+    job = wait(studio)
+    row = studio.result(job["run_id"])
+    assert row["status"] == "completed" and row["repairs"] == 1
+    assert row["events"] == job["events"] and "ok" not in live["events"][-1]
+    assert job["estimated_cost_cny"] == row["estimated_cost_cny"] and row["input_tokens"] == 180
+    events = {e["event"]: e for e in row["events"]}
+    assert events["reflection"]["root_cause"] == "返回常量"
+    assert events["repair"]["kind"] == "code" and events["tool_call"]["after"] == "1"
+    assert "PRIVATE_" not in str(row) and secret not in str(row)
+    assert list(row["changes"]) == ["src/f.py"]
+    assert row["changes"]["src/f.py"]["blocks"][0][0] == "replace"
+    draft = studio.draft(job["run_id"])
+    assert draft["files"] == files and draft["requirement"] == body["requirement"]
+    assert "confirm" not in draft and "return 1" in row["files"]["src/f.py"]
+    with pytest.raises(ValueError, match="确认"):
+        studio.start(draft)
+    with ZipFile(BytesIO(studio.archive(job["run_id"]))) as archive:
+        assert set(archive.namelist()) == files.keys()
+        assert archive.read("src/f.py").decode() == row["files"]["src/f.py"]
+
+
+def test_offline_rerun_and_missing_original(studio, monkeypatch):
+    monkeypatch.setattr(web, "load_credential", lambda _: pytest.fail("no cloud credentials"))
+    monkeypatch.setattr(web.DockerSandbox, "run", lambda *a, **kw: ToolResult("", True, collected=2, passed=2))
+    studio.start({"kind": "demo", "case": "average"})
+    first = wait(studio)["run_id"]
+    draft = studio.draft(first)
+    assert draft["case"] == "average" and "provider" not in draft
+    studio.start({"kind": "demo", "case": draft["case"]})
+    second = wait(studio)["run_id"]
+    assert second != first and studio.result(first)["files"] == studio.result(second)["files"]
+    directory = studio.runs / second
+    (directory / "initial.json").write_text(json.dumps({"solution.py": "missing_tests = True"}))
+    assert studio.draft(second)["warning"] and not studio.draft(second)["files"]
+    (directory / "initial.json").write_text(json.dumps({"../unsafe.py": "PRIVATE"}))
+    assert studio.draft(second)["warning"] and not studio.draft(second)["files"]
+    assert not studio.result(second)["changes"]
+    (directory / "workspace" / "credentials.json").write_text("PRIVATE")
+    with pytest.raises(ValueError):
+        studio.archive(second)
+
+
+def test_line_comparison_handles_empty_files_deletions_and_limits():
+    changes = web._changes({"gone.txt": "removed", "code.py": "a\nb", "large.txt": "x\n" * 3000},
+                           {"new.py": "", "code.py": "a\nadd\nb", "large.txt": "y\n" * 3000})
+    assert changes["new.py"]["kind"] == "added" and changes["gone.txt"]["kind"] == "deleted"
+    assert changes["code.py"]["blocks"] == [("equal", 0, 1, 0, 1), ("insert", 1, 1, 1, 2), ("equal", 1, 2, 2, 3)]
+    assert changes["large.txt"]["blocks"] is None and changes["large.txt"]["before"].startswith("x")
 
 
 def test_stop_during_preflight_and_reject_duplicate(studio, monkeypatch):
@@ -171,6 +265,8 @@ def test_result_rejects_paths_links_and_batch_runs(studio, tmp_path):
     path.write_text(json.dumps({"run_id": run_id}))
     (directory / "workspace").symlink_to(tmp_path)
     assert studio.result(run_id)["files"] == {}
+    with pytest.raises(ValueError):
+        studio.archive(run_id)
     (studio.runs / ("c"*32)).symlink_to(directory)
     for item in ("c"*32, "../", "unknown", "workspace", "/" + run_id):
         with pytest.raises(ValueError):
@@ -196,7 +292,9 @@ def test_loopback_http_demo(tmp_path, monkeypatch):
             connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body),
                                {**common, **headers})
             response = connection.getresponse()
-            data = response.read().decode()
+            data = response.read()
+            if response.getheader("Content-Type") != "application/zip":
+                data = data.decode()
             connection.close()
             return response.status, data
         try:
@@ -217,6 +315,14 @@ def test_loopback_http_demo(tmp_path, monkeypatch):
             row = json.loads(fetch("/api/runs/" + job["run_id"])[1])
             assert row["simulated"] and row["status"] == "completed" and row["regression"] == "verified"
             assert "lo <= hi" in row["files"]["solution.py"]
+            assert "lo < hi" in row["changes"]["solution.py"]["before"]
+            draft = json.loads(fetch("/api/draft/" + row["run_id"])[1])
+            assert draft["case"] == "tdd" and draft["tdd"] and "confirm" not in draft
+            path = "/api/archive/" + row["run_id"]
+            assert fetch(path, **{"X-Studio-Token": ""})[0] == 403
+            with ZipFile(BytesIO(fetch(path)[1])) as archive:
+                assert set(archive.namelist()) == row["files"].keys()
+            assert fetch("/api/open-result", {"id": row["run_id"]})[0] == 404
             assert "demo/tdd" in fetch("/history?run_id=" + row["run_id"])[1]
             assert fetch("/api/runs/../../secret")[0] == 400 and fetch("/files")[0] == 404
         finally:

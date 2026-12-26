@@ -5,11 +5,11 @@ const buttons = group => document.querySelectorAll('[data-'+group+']');
 const names = {
   completed:'已完成', interrupted:'已停止', failed_tests:'测试未通过', sandbox_error:'沙箱不可用',
   api_error:'模型请求失败', no_change:'未修复', invalid_output:'输出无效', limit_reached:'达到上限',
-  invalid_task:'任务无效', timeout:'已超时', running:'运行中', stopping:'停止中'
+  not_reproduced:'尚未复现', regression_unverified:'回归未验证', invalid_task:'任务无效', timeout:'已超时', running:'运行中', stopping:'停止中'
 };
 const tools = {read_file:'读取文件',list_files:'列出文件',write_file:'写入文件',apply_patch:'应用补丁',
   search_files:'搜索文件',check_syntax:'检查语法',run_tests:'执行开发测试'};
-const labels = {verified:'回归测试已通过',reproduced:'原始错误已复现',pending:'等待复现缺陷'};
+const labels = {awaiting_failure:'等待复现缺陷',verified:'回归测试已通过',reproduced:'原始错误已复现',pending:'等待复现缺陷'};
 const formatTime = value => value ? new Date(value).toLocaleString('zh-CN',
   {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}) : '';
 let options, kind='generate', chosen=[], busy=false, ready=false, jobId='', current;
@@ -38,6 +38,7 @@ async function api(path, body){
   let response;
   try{ response=await fetch('/api/'+path,init) }
   catch{ throw Error('与本机服务的连接中断，请检查启动终端。重新连接后先查看最近任务，避免重复提交。') }
+  if(response.ok&&path.startsWith('archive/'))return response.blob();
   const data=await response.json();
   if(!response.ok) throw Error(data.error||'请求失败，请重试');
   return data;
@@ -47,6 +48,8 @@ function error(message=''){
 }
 function panel(id,title,style=''){
   for(const pane of ['empty','live','result','jobError']) $(pane).hidden=pane!==id;
+  $('expand').hidden=id!=='result'&&id!=='live';
+  if($('expand').hidden)expanded(false);
   text('status',title); $('status').className='tag '+style;
 }
 function showProblem(message){
@@ -86,6 +89,7 @@ function notice(message,bad=false){
   toastTimer=setTimeout(()=>$('alert').hidden=true,bad?6500:3200);
 }
 function page(id){
+  $('alert').hidden=true;
   if(view==='models'&&id!=='models')$('newKey').value='';
   view=id;
   for(const item of ['tasks','models','environment','analysis','records'])$(item).hidden=item!==id;
@@ -253,6 +257,7 @@ $('check').onclick=environmentPage;
 function choose(next){
   if(!options)return;
   if(busy){page('tasks');return}
+  expanded(false);
   if(kind!=='demo') drafts[kind]=$('requirement').value;
   kind=next;page('tasks');
   text('composerTitle',kind==='demo'?'离线演示':'新建任务');
@@ -334,82 +339,186 @@ async function submission(){
   return data;
 }
 
+let selectedTab='code',unified=false;
 function showCode(){
-  const patch=$('filename').hidden;
-  const source=patch?current.patch:current.files[$('filename').value];
+  const patch=selectedTab==='patch', compare=patch&&!unified;
+  $('filename').hidden=$('treeToggle').hidden=patch;
+  $('tree').hidden=patch||$('treeToggle').getAttribute('aria-expanded')==='false';
+  $('diffFile').hidden=$('compare').hidden=!compare;
+  $('patchName').hidden=!patch||compare;
+  $('diffMode').hidden=!patch||!$('diffFile').options.length;
+  text('diffMode',compare?'统一补丁':'左右对比');
+  $('code').hidden=$('copy').hidden=$('save').hidden=compare;
+  if(compare){
+    compareFile($('diffFile').value);
+    return;
+  }
+  const path=$('filename').value;
+  const source=patch?current.patch:current.files[path];
   const box=$('code');
   text('copy','复制');
-  $('copy').disabled=$('save').disabled=!source;
+  $('copy').disabled=!source;
+  $('save').disabled=source==null||(patch&&!source);
   if(patch&&current.warnings.some(w=>w.includes('补丁'))) $('save').disabled=true;
-  if(!source)box.textContent=patch?'尚无代码变更。':'暂无可预览的内容。';
-  else if(!patch)box.textContent=source;
-  else{
+  if(!source)box.textContent=patch?'尚无代码变更。':path?'空文件':'暂无可预览的内容。';
+  else if(!patch){
+    if(path.endsWith('.py'))highlight(box,source);
+    else box.textContent=source;
+  }else{
     box.replaceChildren();
     for(const line of source.split('\n')){
-      const span=document.createElement('span');
-      span.className=line.startsWith('+')?'add':line.startsWith('-')?'remove':line.startsWith('@@')?'hunk':'';
-      span.textContent=line; box.append(span);
+      const cls=line.startsWith('+')?'add':line.startsWith('-')?'remove':line.startsWith('@@')?'hunk':'';
+      box.append(element('span',line,'patchLine '+cls));
+    }
+  }
+  for(const b of $('tree').querySelectorAll('button')){
+    b.setAttribute('aria-pressed',String(b.dataset.path===path));
+    if(b.dataset.path===path){
+      for(let p=b.parentElement;p!==$('tree');p=p.parentElement)p.open=true;
     }
   }
   box.scrollTop=box.scrollLeft=0;
 }
 function tab(name){
+  selectedTab=name;
   for(const b of buttons('tab')) b.setAttribute('aria-pressed',String(b.dataset.tab===name));
-  const code=name==='code', patch=name==='patch';
-  $('editor').hidden=!(code||patch); $('events').hidden=code||patch;
-  if(code||patch){
-    $('filename').hidden=patch; $('patchName').hidden=code;
-    showCode(); return;
+  const editor=name==='code'||name==='patch';
+  $('editor').hidden=!editor; $('events').hidden=editor;
+  if(editor){
+    if(name==='patch'&&current.changes[$('filename').value])$('diffFile').value=$('filename').value;
+    showCode();
+  }else{
+    timeline($('events'),current.events,name==='tests');
+    $('events').scrollTop=0;
   }
-  const list=$('events');
-  list.replaceChildren();
-  let runs=0;
-  for(const ev of current.events){
-    let message, ok=ev.ok;
-    if(ev.event==='test'){
-      message='第 '+(++runs)+' 次测试 · '+(ev.passed??0)+' / '+(ev.collected??0)+' 通过';
-      if(!ok)message+=' · '+(ev.failure||ev.error_kind||'测试失败');
-    }else if(ev.event==='regression_check'){
-      message=labels[ev.state]||('回归测试 · '+ev.state);
-    }else if(name==='tests')continue;
-    else if(ev.event==='tool_call')message=(tools[ev.name]||ev.name)+' '+(ev.path||'');
-    else if(ev.event==='reflection')message='分析 · '+(ev.summary||[ev.phenomenon,ev.root_cause,ev.hypothesis].filter(Boolean).join(' / '));
-    else if(ev.event==='stagnation_detected')message='检测到连续相同的失败';
-    else if(ev.event==='finished')message=names[ev.status]||ev.status;
-    else continue;
-    const li=document.createElement('li');
-    li.className=ok===true?'pass':ok===false?'fail':'';
-    li.textContent=message; list.append(li);
-  }
-  if(!list.childElementCount)list.textContent=name==='tests'?'没有开发测试记录。':'没有执行记录。';
 }
 function render(row){
   current=row;
-  const tokens=row.input_tokens==null||row.output_tokens==null?'':' · '+(row.input_tokens+row.output_tokens)+' Tokens';
-  text('footerInfo','最近查看 · '+(names[row.status]||row.status)+' · '+(row.calls??0)+' 次调用'+tokens);
+  const usage=row.simulated?'':' · 输入 / 输出 '+tokenPair(row.input_tokens,row.output_tokens)+' Token';
+  text('footerInfo','最近查看 · '+(names[row.status]||row.status)+' · '+(row.calls??0)+' 次调用'+usage);
   const ok=row.status==='completed';
   panel('result',names[row.status]||row.status,ok?'ok':'bad');
-  text('meta',[row.simulated?'离线示例':row.model,formatTime(row.started_at),labels[row.regression]].filter(Boolean).join(' · '));
+  text('meta',[row.simulated?'离线回放':row.model,formatTime(row.started_at),labels[row.regression],
+    row.repairs?'修复 '+row.repairs+' 轮':''].filter(Boolean).join(' · '));
   $('trace').href='/history?run_id='+encodeURIComponent(row.run_id);
   text('request',row.requirement||'任务 '+row.run_id.slice(0,8));
   text('reason',row.stop_reason||''); $('reason').className=ok?'':'failed';
-  text('passed',row.dev.collected==null?'—':(row.dev.passed??0)+' / '+row.dev.collected);
+  text('passed',row.dev.collected==null?'—':row.dev.collected?(row.dev.passed??0)+' / '+row.dev.collected:'无用例');
+  $('rate').replaceChildren();
+  if(row.dev.collected)$('rate').append(passBar(row.dev));
   text('rounds',row.test_runs??'—');
   text('elapsed',row.duration==null?'—':Number(row.duration).toFixed(1)+' 秒');
-  text('cost',row.simulated?'免费':row.estimated_cost_cny==null?'未知':'¥'+Number(row.estimated_cost_cny).toFixed(6));
-  const files=Object.keys(row.files);
+  text('cost',price(row));
+  const files=Object.keys(row.files),changed=Object.keys(row.changes);
   $('filename').replaceChildren(...files.map(path=>new Option(path,path)));
-  $('filename').value=files.find(f=>f.endsWith('.py')&&!/(^|\/)(tests\/|test_)|_test\.py$/.test(f))||files[0]||'';
+  const main=f=>f.endsWith('.py')&&!/(^|\/)(tests\/|test_)|_test\.py$/.test(f);
+  $('filename').value=files.find(f=>main(f)&&row.changes[f])||files.find(main)||files[0]||'';
+  fileTree(files,row.changes,path=>{$('filename').value=path;showCode()});
+  const types={added:'新增',modified:'修改',deleted:'删除'};
+  $('diffFile').replaceChildren(...changed.map(path=>new Option(types[row.changes[path].kind]+' · '+path,path)));
+  unified=!changed.length;
+  $('archive').disabled=!files.length;
   text('warnings',row.warnings.join(' · ')); $('warnings').hidden=!row.warnings.length;
   text('location','本机目录 '+row.folder);
   tab(files.length?'code':'events');
 }
+function expanded(active){
+  $('tasks').classList.toggle('expanded',active);
+  $('expand').setAttribute('aria-pressed',String(active));
+  text('expand',active?'返回双栏':'展开查看');
+}
+$('expand').onclick=()=>expanded(!$('tasks').classList.contains('expanded'));
+$('treeToggle').onclick=()=>{
+  $('treeToggle').setAttribute('aria-expanded',String($('tree').hidden));showCode();
+};
+$('diffFile').onchange=()=>compareFile($('diffFile').value);
+$('diffMode').onclick=()=>{unified=!unified;showCode()};
 async function openRun(id){
   const seq=++resultId;
   try{
     const row=await api('runs/'+encodeURIComponent(id));
     if(seq===resultId&&!busy)render(row);
   }catch(e){if(seq===resultId&&!busy)showProblem(e.message)}
+}
+
+function download(blob,name){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=name;
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+async function projectAction(route){
+  const id=current.run_id;
+  if(operation||busy)return;
+  operation=true;actionState();
+  try{
+    if(route==='open-result')await api(route,{id});
+    else if(desktop){
+      if(await api(route,{id}))notice('项目已导出为 ZIP');
+    }else download(await api('archive/'+id),'project-'+id.slice(0,8)+'.zip');
+  }catch(e){notice(e.message,true)}
+  finally{operation=false;actionState()}
+}
+$('archive').onclick=()=>projectAction('archive');
+$('openResult').onclick=()=>projectAction('open-result');
+
+function restoreDraft(draft){
+  const value=kind===draft.kind?$('requirement').value:drafts[draft.kind];
+  const differentFiles=chosen.length!==Object.keys(draft.files).length||
+    chosen.some(f=>f.content===undefined||f.content!==draft.files[f.path]);
+  const replaced=(value&&value!==draft.requirement)||(draft.kind==='fix'&&chosen.length&&differentFiles)||
+    (draft.kind==='generate'&&$('entry').value&&$('entry').value!==draft.entry_point);
+  if(replaced&&!confirm('用历史需求和原始输入替换当前同类任务的草稿吗？'))return false;
+  if(draft.provider)$('provider').value=draft.provider;
+  choose(draft.kind);
+  $('requirement').value=drafts[kind]=draft.requirement;
+  if(kind==='fix'){
+    selectFiles(Object.entries(draft.files).map(([path,content])=>({path,content})));
+    $('tdd').checked=draft.tdd;
+  }else $('entry').value=draft.entry_point;
+  text('count',draft.requirement.length+' 字');
+  return true;
+}
+async function fromHistory(id,rerun){
+  if(busy||operation)return notice('请等待当前操作结束。',true);
+  const seq=++resultId;
+  try{
+    const draft=await api('draft/'+id);
+    if(seq!==resultId||operation||busy)return;
+    let body;
+    if(rerun&&draft.case){
+      $('example').value=draft.case;
+      choose('demo');
+      body={kind:'demo',case:draft.case};
+    }else{
+      if(rerun&&!draft.provider)throw Error('该历史任务无法直接重跑，可先复用需求再选择模型。');
+      if(!restoreDraft(draft))return;
+      if(!rerun||draft.warning){
+        $('requirement').focus();
+        notice(draft.warning||'已载入可编辑草稿，当前为云端任务，尚未提交。',!!draft.warning);
+        return;
+      }
+      const model=options.models[draft.provider];
+      const budget=model.budget==null?'未设人民币预算':'本次预算 ¥'+Number(model.budget).toFixed(2);
+      const count=Object.keys(draft.files).length;
+      if(!confirm('确认重新运行？将向 '+model.model+' 发送原需求'+(count?'及原始项目中必要的文件内容（共 '+count+' 个文件）':'')+
+                  '，可能产生费用。'+budget+'。原记录会保留。'))return;
+      body={kind,requirement:draft.requirement,provider:draft.provider,confirm:true,
+            files:draft.files,tdd:draft.tdd,entry_point:draft.entry_point};
+    }
+    await submitTask(body);
+  }catch(e){notice(e.message,true)}
+}
+$('reuse').onclick=()=>fromHistory(current.run_id,false);
+$('rerun').onclick=()=>fromHistory(current.run_id,true);
+function historyRow(row){
+  const item=element('div','','historyRow flex');
+  item.append(runLink(row));
+  for(const [label,run] of [['复用需求',false],['重新运行',true]]){
+    const button=element('button',label,'rowAction');
+    button.onclick=()=>fromHistory(row.run_id,run);
+    item.append(button);
+  }
+  return item;
 }
 
 let historyRows=[];
@@ -439,7 +548,7 @@ async function recent(){
 function filterHistory(){
   const query=$('search').value.toLowerCase().trim();
   const rows=historyRows.filter(row=>[row.title,row.task_id,row.run_id].join(' ').toLowerCase().includes(query));
-  $('historyList').replaceChildren(...rows.map(runLink));
+  $('historyList').replaceChildren(...rows.map(historyRow));
   if(!rows.length)text('historyList',query?'没有匹配的任务。':'暂无单次任务记录。');
 }
 async function records(){
@@ -473,18 +582,32 @@ async function handle(job){
   if(job.state==='running'||stopping){
     lock(true); text('footerInfo','当前任务 · '+names[job.state]);
     panel('live',names[job.state],'busy'); $('stop').disabled=stopping;
-    const steps=job.log.map(line=>tools[line]||line);
-    text('phase',stopping?'等待当前操作结束…':steps.at(-1));
-    text('runningTask',(job.provider==='mock'?'离线示例':job.provider)+' · '+job.requirement.slice(0,180));
-    const log=$('steps');
-    if(log.childElementCount!==steps.length||log.dataset.job!==jobId){
-      log.dataset.job=jobId;
-      log.replaceChildren(...steps.map(line=>{
-        const li=document.createElement('li');li.textContent=line;return li;
-      }));
-      log.scrollTop=log.scrollHeight;
+    const events=job.events, last=events.at(-1);
+    const tests=events.filter(e=>e.event==='test');
+    let phase='检查 Docker 和沙箱镜像';
+    if(last){
+      if(last.event==='model'&&last.ok==null)phase='等待第 '+last.call+' 次模型响应';
+      else if(last.event==='test'&&last.ok==null)phase='正在执行第 '+tests.length+' 次开发测试';
+      else if(last.event==='tool_call')phase=tools[last.name]||last.name;
+      else if(last.event==='finished')phase='正在保存运行结果';
+      else phase='正在处理执行结果';
     }
-    timer=setTimeout(poll,650);
+    text('phase',stopping?'等待当前操作结束…':phase);
+    text('runningTask',(job.provider==='mock'?'离线回放':job.model)+' · '+job.requirement.slice(0,180));
+    text('liveCalls',job.calls+' / '+job.max_calls);
+    text('liveTokens',job.provider==='mock'?'离线回放':tokenPair(job.input_tokens,job.output_tokens));
+    text('liveTime',job.duration.toFixed(1)+' 秒');
+    text('liveCost',price(job));
+    const test=tests.at(-1);
+    text('liveTests',!test?'':test.ok==null?'测试中':'最近通过 '+test.passed+' / '+test.collected);
+    const log=$('steps'), revision=jobId+'-'+job.revision;
+    if(log.dataset.revision!==revision){
+      const tail=log.dataset.job!==jobId||log.scrollHeight-log.clientHeight-log.scrollTop<35;
+      log.dataset.job=jobId;log.dataset.revision=revision;
+      timeline(log,events);
+      if(tail)log.scrollTop=log.scrollHeight;
+    }
+    timer=setTimeout(poll,400);
     return;
   }
   lock(false);
@@ -502,14 +625,18 @@ async function poll(){
 $('form').onsubmit=async event=>{
   event.preventDefault();
   if(busy||operation||!ready)return;
+  await submitTask();
+};
+async function submitTask(restored){
+  if(busy||operation)return;
   lock(true);error();++resultId;
   try{
-    const body=await submission();
+    const body=restored||await submission();
     $('confirm').checked=false;
     const job=await api('tasks',body);
     await handle(job);scrollToPanel();
   }catch(e){lock(false);error(e.message)}
-};
+}
 $('stop').onclick=async()=>{
   $('stop').disabled=true;
   try{await handle(await api('stop',{id:jobId}))}
@@ -548,12 +675,8 @@ $('copy').onclick=async()=>{
   try{await navigator.clipboard.writeText(displayed());text('copy','已复制')}
   catch{const range=document.createRange();range.selectNodeContents($('code'));const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);text('copy',document.execCommand('copy')?'已复制':'请手动复制')}
 };
-$('save').onclick=()=>{
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([displayed()],{type:'text/plain;charset=utf-8'}));
-  a.download=$('filename').hidden?'changes.patch':$('filename').value.split('/').pop();
-  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
-};
+$('save').onclick=()=>download(new Blob([displayed()],{type:'text/plain;charset=utf-8'}),
+  $('filename').hidden?'changes.patch':$('filename').value.split('/').pop());
 for(const b of buttons('kind')) b.onclick=()=>choose(b.dataset.kind);
 for(const b of buttons('tab')) b.onclick=()=>tab(b.dataset.tab);
 try{

@@ -5,6 +5,7 @@ import os
 import stat
 import sys
 from tarfile import TarFile
+from zipfile import ZipFile
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -55,6 +56,37 @@ def test_bridge_rejects_other_sessions_and_unknown_routes(app):
     assert "error" in app.request(app.token, "folder", {"path": "/tmp"})
     assert "error" in app.request(app.token, "environment", {"action": "start", "provider": "other"})
     assert not app.studio.runs.exists()
+
+
+def test_result_actions_use_run_id_and_native_save_only(app, tmp_path, monkeypatch):
+    run_id = "c" * 32
+    folder = app.studio.runs / run_id
+    (folder / "workspace").mkdir(parents=True)
+    (folder / "result.json").write_text(json.dumps({"run_id": run_id}))
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "SECRET-EXAMPLE")
+    (folder / "workspace/main.py").write_text("# SECRET-EXAMPLE")
+    (folder / "events.jsonl").write_text(json.dumps({"event": "started", "task": {
+        "kind": "generate", "requirement": "编写函数"}}))
+    assert call(app, "draft/" + run_id)["requirement"] == "编写函数"
+    app.window = MagicMock()
+    opener = MagicMock()
+    monkeypatch.setattr(desktop.subprocess, "run", opener)
+    monkeypatch.setattr(desktop.sys, "platform", "darwin")
+    for route in ("open-result", "archive"):
+        for bad in ({"id": "../secret"}, {"id": run_id, "path": "/tmp"}, {"id": None}):
+            assert "error" in app.request(app.token, route, bad)
+    assert not opener.called and not app.window.create_file_dialog.called
+    body = {"id": run_id}
+    assert call(app, "open-result", body)
+    assert opener.call_args.args[0] == ["/usr/bin/open", str(folder)]
+    assert "DASHSCOPE_API_KEY" not in opener.call_args.kwargs["env"]
+    target = tmp_path / "project.zip"
+    app.window.create_file_dialog.side_effect = [None, (str(target),), str(target)]
+    assert not call(app, "archive", body) and not target.exists()
+    assert call(app, "archive", body)
+    with ZipFile(target) as archive:
+        assert archive.namelist() == ["main.py"] and archive.read("main.py") == b"# [REDACTED]"
+    assert "已存在" in app.request(app.token, "archive", body)["error"]
 
 
 def test_preferences_persist_per_provider_without_changing_toml(app):
